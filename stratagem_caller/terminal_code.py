@@ -18,6 +18,9 @@ entered arrows mixed in the wrong order) makes the Code unreadable.
 The weapon's reticle sits at the centre of the area, over an arrow at most Terminals. Reticles differ
 by weapon, so none is recognised: a small zone at the centre is treated as unknown (see ZONE_RADIUS).
 
+A Terminal the player stands well back from shows arrows below the usual minimum size (see
+FAR_ARROW_AREA): those are looked for only when no row of usual-sized arrows is found.
+
 One case it cannot see: an end arrow hidden so completely that nothing of it shows.
 """
 
@@ -40,6 +43,14 @@ AREA_HEIGHT = 1040
 # arrows are is judged between neighbours (NEIGHBOUR_AREA), not against one size for the whole row.
 ARROW_AREA = (1000, 6500)
 ARROW_SIDE = (35, 130)
+# A Terminal the player stands well back from shows arrows about 400 px^2 and 25 px across at 4K.
+# Those limits are loose enough to let in the scraps of any busy picture, so they are used only when
+# the ones above find no row at all.
+FAR_ARROW_AREA = (250, ARROW_AREA[1])
+FAR_ARROW_SIDE = (16, ARROW_SIDE[1])
+# Small marks (squares, dots) overlap the glyph as well as 0.79 once whitened; small arrows measure
+# 0.87 to 0.91. Seen from afar every arrow must match this well (MATCH_MIN, further down, is for the rest).
+FAR_MATCH_MIN = 0.83
 # Fewest arrows in a Code (a row shorter than this is something else on screen).
 MIN_ARROWS = 3
 
@@ -78,6 +89,8 @@ NEIGHBOUR_AREA = (0.6, 1.67)  # of the area of the arrow next to it
 # where a reticle crosses one; one with a piece hidden by an arm 1.17). A row is read only if every
 # arrow is within this factor of the line.
 PROGRESSION_OFF = 1.13
+# Small arrows only: further apart than this many of the row's smallest gaps, they are not one row.
+RUN_BREAK = 5
 NEIGHBOUR_REACH = 2.5  # of an arrow's side: how far away its neighbour's centre may lie
 # The gaps between arrows grow or shrink steadily too, so each is judged against the one next to it
 # (measured 1.0 to 1.15 on the fixtures; a hidden arrow in between makes it 2).
@@ -357,6 +370,28 @@ def _row_of_arrows(candidates: list[_Blob]) -> list[_Blob]:
     return [candidates[k] for k in best] if len(best) >= MIN_ARROWS else []
 
 
+def _one_run(row: list[_Blob]) -> list[_Blob]:
+    """The arrows of `row` that sit together: a small bright thing far down the same line (a spark, a
+    mark on the HUD) is not part of the Code. The row is split wherever the gap is more than RUN_BREAK
+    times its smallest gap; the longest run is kept (the biggest total area on a tie). Used only for
+    small arrows, where such things are as big as the arrows themselves."""
+    if len(row) < MIN_ARROWS:
+        return row
+    centres = np.array([b.centre for b in row])
+    line = np.linalg.svd(centres - centres.mean(axis=0))[2][0]
+    ordered = sorted(row, key=lambda b: float(b.centre @ line))
+    along = np.array([b.centre @ line for b in ordered])
+    gaps = np.diff(along)
+    runs, run = [], [ordered[0]]
+    for gap, blob in zip(gaps, ordered[1:]):
+        if gap > RUN_BREAK * gaps.min():
+            runs.append(run)
+            run = []
+        run.append(blob)
+    runs.append(run)
+    return max(runs, key=lambda r: (len(r), sum(b.area for b in r)))
+
+
 def read_terminal_code(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> CodeReading:
     """Read the Code on the Terminal in `region` (BGR, the area code_area gives)."""
     if region.ndim != 3 or region.shape[2] < 3:
@@ -385,18 +420,37 @@ def read_terminal_code(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT
     return best
 
 
+def _candidates(arrows: list[_Blob], areas: tuple[int, int], sides: tuple[int, int], scale: float) -> list[_Blob]:
+    return [
+        b
+        for b in arrows
+        if areas[0] * scale**2 <= b.area <= areas[1] * scale**2
+        and sides[0] * scale <= b.width <= sides[1] * scale
+        and sides[0] * scale <= b.height <= sides[1] * scale
+    ]
+
+
+def _find_row(arrows: list[_Blob], scale: float) -> tuple[list[_Blob], dict[int, _Fit]]:
+    """The row of arrows among `arrows`, or empty, and the glyph fits worked out on the way (by id).
+    Arrows of the usual size are tried first; only if they make no row is a Code seen from afar looked
+    for, since small bright things are far more common than that."""
+    row = _row_of_arrows(_with_a_like_neighbour(_candidates(arrows, ARROW_AREA, ARROW_SIDE, scale)))
+    if row:
+        return row, {}
+    candidates = _candidates(arrows, FAR_ARROW_AREA, FAR_ARROW_SIDE, scale)
+    row = _one_run(_row_of_arrows(_with_a_like_neighbour(candidates)))
+    # Small bright things in a row (the digits of a timer, a line of text) are far more common than
+    # a Code seen from afar: here every one must look like an arrow.
+    fits = {id(b): _fit_arrow(b.mask, b.ignore) for b in row}
+    if len(row) < MIN_ARROWS or any(fit.score < FAR_MATCH_MIN for fit in fits.values()):
+        return [], {}
+    return row, fits
+
+
 def _read_row(coloured, body, yellow, ignore, scale: float) -> CodeReading:
     """Read the Code from the masks of one look, with gaps at the centre joined as `body` has them."""
     arrows = _components(body, yellow, ignore)
-    candidates = [
-        b
-        for b in arrows
-        if ARROW_AREA[0] * scale**2 <= b.area <= ARROW_AREA[1] * scale**2
-        and ARROW_SIDE[0] * scale <= b.width <= ARROW_SIDE[1] * scale
-        and ARROW_SIDE[0] * scale <= b.height <= ARROW_SIDE[1] * scale
-    ]
-    candidates = _with_a_like_neighbour(candidates)
-    row = _row_of_arrows(candidates)
+    row, fits = _find_row(arrows, scale)
     if not row:
         return CodeReading(CodeStatus.NONE, why="no row of arrows")
 
@@ -421,7 +475,7 @@ def _read_row(coloured, body, yellow, ignore, scale: float) -> CodeReading:
 
     letters = []
     for number, blob in enumerate(row, 1):
-        fit = _fit_arrow(blob.mask, blob.ignore)
+        fit = fits.get(id(blob)) or _fit_arrow(blob.mask, blob.ignore)
         if fit.score < MATCH_MIN:
             return CodeReading(CodeStatus.UNREADABLE, why=f"arrow {number} does not look like an arrow ({fit.score:.2f})")
         letter = _direction(fit, line)

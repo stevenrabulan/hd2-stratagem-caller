@@ -197,6 +197,10 @@ AREA_CODES = {
     # The glove next to the first arrow hides nothing: all 11 arrows show.
     "defense_network_glove_by_first_arrow_a": ("RUDRLDURDUD", 0),
     "defense_network_glove_by_first_arrow_b": ("RUDRLDURDUD", 0),
+    # 2026-10-19 and 22: Terminals the player stands well back from, the arrows about 25 px across at 4K
+    # (live-misses-2026-10-23 ticket 03).
+    "extraction_from_far_away": ("UUDRRUUD", 0),
+    "hellbomb_from_far_away": ("RUDUUU", 0),
 }
 
 
@@ -221,6 +225,37 @@ def test_a_code_area_fixture_never_gives_a_wrong_code(name):
     code, _ = AREA_CODES[name]
     reading = read_area(code_area_fixture(name))
     assert reading.status is not CodeStatus.READ or reading.code == code, reading
+
+
+def test_the_digits_of_a_timer_are_no_code():
+    # The extraction Terminal's countdown (2/2): bright digits in a row, as small as far-away arrows.
+    assert read_area(code_area_fixture("extraction_timer_digits_no_code")).status is CodeStatus.NONE
+
+
+def test_small_bright_marks_in_a_row_are_no_code():
+    # SYNTHETIC: three to eight small bright squares, discs or diamonds in a row (HUD marks, sparks) are
+    # not arrows.
+    area = code_area(SCREEN)
+    for shape in ("square", "disc", "diamond"):
+        for count in (3, 6, 8):
+            region = np.full((area["height"], area["width"], 3), 25, np.uint8)
+            for i in range(count):
+                x, y = 700 + 25 * i, 500
+                if shape == "square":
+                    cv2.rectangle(region, (x, y), (x + 16, y + 16), (240, 240, 240), -1)
+                elif shape == "disc":
+                    cv2.circle(region, (x + 8, y + 8), 9, (240, 240, 240), -1)
+                else:
+                    cv2.fillPoly(region, [np.array([(x + 8, y - 2), (x + 18, y + 8), (x + 8, y + 18), (x - 2, y + 8)])], (240, 240, 240))
+            assert read_area(region).status is CodeStatus.NONE, (shape, count)
+
+
+def test_a_far_away_code_with_a_bright_mark_far_down_the_same_line_still_reads():
+    # SYNTHETIC: a small bright mark far from the row but on its line is not part of the Code.
+    region = code_area_fixture("hellbomb_from_far_away").copy()
+    cv2.rectangle(region, (124, 440), (154, 455), (240, 240, 240), -1)
+    reading = read_area(region)
+    assert (reading.status, reading.code) == (CodeStatus.READ, "RUDUUU"), reading
 
 
 def test_the_first_arrow_hidden_behind_the_arm_makes_the_code_unreadable():
