@@ -45,6 +45,15 @@ WHITE_THRESHOLD = 225
 # green, 140 blue) and entered (yellow) ones (blue near 0).
 CREAM_RED_GREEN_THRESHOLD = 205
 CREAM_BLUE_THRESHOLD = 150
+# Some planets draw every callable arrow grey (measured: about R176 G173 B142, 64% opaque over
+# near-black ground), below both looks above. Brightness cannot tell them from arrows the game
+# dims after the player types a direction by hand (48 to 70% opaque). The game dims rows only
+# beside rows that stay bright, so a third look is used only when neither earlier look
+# recognised an arrow anywhere in the menu. A pixel is arrow-grey when red and green clear
+# the first threshold and blue is at least the share of the lower of them; entered (yellow)
+# arrows have blue near 0.
+GREY_RED_GREEN_THRESHOLD = 120
+GREY_BLUE_SHARE = 0.7
 
 
 @dataclass(frozen=True)
@@ -111,6 +120,13 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
     for slot in cream_unreadable - cream_shifted:
         if slot not in codes:
             unreadable.add(slot)
+
+    if not found and not cream_found:
+        # No row is white or cream anywhere, so no dimmed row can be told from a callable one by
+        # its neighbours: the game may be drawing every callable arrow grey. Look a third time.
+        red_green = pixels[:, :, 1:3].min(axis=2)
+        grey = (red_green >= GREY_RED_GREEN_THRESHOLD) & (pixels[:, :, 0] >= GREY_BLUE_SHARE * red_green)
+        codes, _, _, _ = _read_codes(grey, scale)
 
     in_place = [slot for slot in range(1, MAX_SLOTS + 1) if _icon_in_place(region, slot, scale)]
     size = round(ICON_SIZE * scale)

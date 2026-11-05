@@ -22,11 +22,19 @@ Prototype result: all 25 menus from tonight read correctly (Speargun DRDLUR, Pat
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] 2 or 3 of tonight's grabs are menu fixtures (at least one with the Gas Mortar Sentry and one with Incinerator FRV), and each reads every grey Code listed above for it
-- [ ] `one_direction_entered` still reads only Slot 4 (the dimmed rows stay refused), and every other menu fixture reads as it does now
-- [ ] Every saved menu in `logs/failed_calls/` from before 2026-11-04 reads as it does now
+- [x] 2 or 3 of tonight's grabs are menu fixtures (at least one with the Gas Mortar Sentry and one with Incinerator FRV), and each reads every grey Code listed above for it
+- [x] `one_direction_entered` still reads only Slot 4 (the dimmed rows stay refused), and every other menu fixture reads as it does now
+- [x] Every saved menu in `logs/failed_calls/` from before 2026-11-04 reads as it does now
 - [ ] (player) In-game on a grey-arrow planet: Trigger Keys Call, and the log shows `Call <Code>` lines
 
 ## Comments
+
+### 2026-11-04 hand-back
+
+- Added the grey look to `read_menu` (`GREY_RED_GREEN_THRESHOLD` 120, `GREY_BLUE_SHARE` 0.7), run only when neither the white nor the cream look recognised any arrow (`found` and `cream_found` both empty). Codes only; it adds no unreadable Slots.
+- Fixtures from tonight's grabs: `grey_arrows_incinerator_frv` (from 20261104-213035-867), `grey_arrows_gas_mortar_sentry` (220055-193, Slots 2 to 7), `grey_arrows_napalm_orbital_laser` (215406-880, Slots 4 and 8). Each reads every Code in the ticket for it.
+- Sweep of all 177 saved menus (24 fixtures + 153 failed_calls) before/after: 27 differ, all from 2026-11-04 (now read; they were `{}`). Zero differences in any fixture or any earlier beep. `one_direction_entered` still reads only Slot 4.
+- Tests: 699 passed (baseline 686). The three new fixture cases failed without the reader change.
+- Left: the (player) box. Open question (what turned arrows grey; blocked-call greying) is unanswered; the "not taken" check is the safety net.

@@ -39,6 +39,18 @@ CASES = {
     # Brightness varies along a row: some arrows pass as pure white, the rest only as cream.
     "mixed_white_and_cream_arrows_warp_pack": {2: RESUPPLY, 3: "RDURD", 4: "URR", 6: "DLRDLR"},
     "mixed_white_and_cream_arrows_orbital_laser": {3: "RDURD", 6: "DDULR"},
+    # Some planets draw every callable arrow grey, below both the white and cream looks. Read
+    # only because no row in the menu is white or cream.
+    "grey_arrows_incinerator_frv": {3: "LDRLDUU", 5: "DRDLUR", 6: PATRIOT_EXOSUIT, 7: WARP_PACK, 8: "RDURD"},
+    "grey_arrows_gas_mortar_sentry": {
+        2: RESUPPLY,
+        3: "LDRLDUU",
+        4: PATRIOT_EXOSUIT,
+        5: WARP_PACK,
+        6: "DLULD",
+        7: "DURDL",
+    },
+    "grey_arrows_napalm_orbital_laser": {4: "RUUD", 8: "RDURD"},
 }
 
 
@@ -63,6 +75,13 @@ def test_partly_entered_code_reads_in_full():
     # Trigger Key then types it on top of the hand-typed start; the game rejects that input.
     region = cv2.imread(str(FIXTURES / "one_direction_entered.png"))
     assert read_menu(region).codes == {4: "RDURD"}
+
+
+def test_rows_dimmed_after_a_typed_direction_stay_refused_beside_bright_ones():
+    # Dimmed rows are as grey as tonight's callable ones, so brightness alone cannot refuse them.
+    # The grey look runs only when no row is white or cream, which is not the case here.
+    codes = read_menu(cv2.imread(str(FIXTURES / "one_direction_entered.png"))).codes
+    assert list(codes) == [4]
 
 
 def test_icon_is_returned_for_each_slot_whose_icon_is_in_place():
