@@ -33,3 +33,5 @@
 - **Cost:** a Reading with a readable Code is about 27 ms (was 28), an empty region about 9.4 ms (was 8.5), measured at 4K on this machine.
 - **Tests:** full suite 665 passed, 1 xfailed (was 661 passed, 4 xfailed).
 - **Left for Steven:** the in-game check, `1` entering the Code at a log-in Terminal with the reticle on an arrow, with two different weapons. If either beeps, save the frame from `logs/failed_codes/`.
+
+2026-11-04 (agent): the steep-angle box is done: `eject_steep_angle_reticle_on_fourth_arrow` reads now (live-misses-2026-10-23 ticket 02), its xfail and `NOT_READ_YET` are gone, and `eject_reticle_on_fourth_arrow` no longer sits on an area cutoff.

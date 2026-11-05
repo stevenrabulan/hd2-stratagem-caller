@@ -190,13 +190,14 @@ AREA_CODES = {
     # 2026-10-20 and 21: the arrows show near white (about 245), not light grey.
     "hellbomb_white_arrows_reticle_on_second": ("RLLUDL", 0),
     "hellbomb_white_arrows_square_on": ("LRUDRD", 0),
+    # 2026-10-23: Terminals seen from well off to one side, the nearest arrow 3 to 5 times the area of
+    # the farthest (live-misses-2026-10-23 ticket 02).
+    "oil_pump_steep_angle_a": ("LLRRDLL", 0),
+    "oil_pump_steep_angle_b": ("LLRRDLL", 0),
+    # The glove next to the first arrow hides nothing: all 11 arrows show.
+    "defense_network_glove_by_first_arrow_a": ("RUDRLDURDUD", 0),
+    "defense_network_glove_by_first_arrow_b": ("RUDRLDURDUD", 0),
 }
-# Read wrong today: on a steep angle the near arrows are too big for the area filter (live-misses-2026-10-23
-# ticket 02). Remove the name here once that ticket reads it.
-NOT_READ_YET = {
-    "eject_steep_angle_reticle_on_fourth_arrow",
-}
-NOT_YET = pytest.mark.xfail(strict=True, reason="ticket live-misses-2026-10-23/02")
 
 
 def code_area_fixture(name):
@@ -207,9 +208,7 @@ def read_area(region):
     return read_terminal_code(region, SCREEN["height"])
 
 
-@pytest.mark.parametrize(
-    "name", [pytest.param(n, marks=NOT_YET) if n in NOT_READ_YET else n for n in AREA_CODES]
-)
+@pytest.mark.parametrize("name", AREA_CODES)
 def test_reads_the_code_on_every_code_area_fixture(name):
     code, entered = AREA_CODES[name]
     reading = read_area(code_area_fixture(name))
@@ -218,7 +217,7 @@ def test_reads_the_code_on_every_code_area_fixture(name):
 
 @pytest.mark.parametrize("name", AREA_CODES)
 def test_a_code_area_fixture_never_gives_a_wrong_code(name):
-    """Until a fixture is read, the reader may give up on it; it must never type a wrong Code."""
+    """Whatever else, the reader may give up on a fixture; it must never type a wrong Code."""
     code, _ = AREA_CODES[name]
     reading = read_area(code_area_fixture(name))
     assert reading.status is not CodeStatus.READ or reading.code == code, reading
@@ -228,6 +227,17 @@ def test_the_first_arrow_hidden_behind_the_arm_makes_the_code_unreadable():
     # The player's arm covers the → that starts the Code: six arrows show, and they are not the Code.
     reading = read_area(code_area_fixture("eject_first_arrow_behind_arm"))
     assert reading.status is CodeStatus.UNREADABLE, reading
+
+
+def test_an_arrow_with_a_piece_missing_in_a_steep_row_is_not_read_as_a_whole_one():
+    # SYNTHETIC: the row grows steadily from the far end to the near end; a strip across the lower part of the third
+    # arrow (centre about x=822, y=466) is covered. Its area breaks the steady growth, so the Code is
+    # unreadable, not read off a half arrow.
+    region = code_area_fixture("oil_pump_steep_angle_a").copy()
+    region[480:500, 790:860] = 25
+    reading = read_area(region)
+    assert reading.status is CodeStatus.UNREADABLE, reading
+    assert "out of step" in reading.why
 
 
 def draw_reticle(region, kind):

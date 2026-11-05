@@ -34,8 +34,11 @@ from .reader import REFERENCE_HEIGHT
 # on the fixtures the arrows' centres are within 300 px of it. The area is centred on the screen.
 AREA_WIDTH = 1840
 AREA_HEIGHT = 1040
-# An arrow is about 60 to 95 px across and 1800 to 3300 px^2 on a 4K screen.
-ARROW_AREA = (1000, 4500)
+# An arrow is about 60 to 95 px across and 1800 to 3300 px^2 on a 4K screen square on. Seen from the
+# side, perspective makes the nearest arrows up to five times the area of the farthest (about 1100 to
+# 5600 px^2 on a Terminal viewed from well off to one side), so the band is wide: how alike the
+# arrows are is judged between neighbours (NEIGHBOUR_AREA), not against one size for the whole row.
+ARROW_AREA = (1000, 6500)
 ARROW_SIDE = (35, 130)
 # Fewest arrows in a Code (a row shorter than this is something else on screen).
 MIN_ARROWS = 3
@@ -67,12 +70,23 @@ ZONE_BRIDGES = (25, 45)
 
 # The arrows lie on one line, at about even gaps.
 ROW_OFF_LINE = 0.45  # of an arrow's width: how far its centre may lie off the line
-AREA_SPREAD = (0.6, 1.6)  # of the median arrow area
-GAP_SPREAD = (0.7, 1.4)  # of the median gap between neighbouring arrows
+# Arrows grow or shrink steadily along the row (perspective). Next to each other they differ by at
+# most this factor (measured: 1.05 to 1.3 on the fixtures, steep angles included), however much the
+# two ends of the row differ.
+NEIGHBOUR_AREA = (0.6, 1.67)  # of the area of the arrow next to it
+# Along the row the arrows' log areas lie on a line (measured: every arrow within 1.03 of it, 1.09
+# where a reticle crosses one; one with a piece hidden by an arm 1.17). A row is read only if every
+# arrow is within this factor of the line.
+PROGRESSION_OFF = 1.13
+NEIGHBOUR_REACH = 2.5  # of an arrow's side: how far away its neighbour's centre may lie
+# The gaps between arrows grow or shrink steadily too, so each is judged against the one next to it
+# (measured 1.0 to 1.15 on the fixtures; a hidden arrow in between makes it 2).
+GAP_NEIGHBOUR = (0.7, 1.4)
 MAX_TILT_DEGREES = 60  # the row's slope from horizontal
-# A bright stub this near (in gaps) to where the next arrow would be, at either end, is an arrow
+# A bright stub this near (in steps) to where the next arrow would be, at either end, is an arrow
 # that something is in the way of.
-STUB_NEAR = 0.8
+STUB_NEAR = 0.6  # (0.8 would reach a light glowing beside the last arrow on the extraction fixture)
+BETWEEN_NEAR = 0.8  # the same between arrows, across the row, in median steps
 STUB_MIN_AREA = 0.05  # of the median arrow area, at the ends
 # A hidden arrow's visible part still lies along the row; a fingertip beside it does not. How far
 # off the line (in arrow widths) a stub may lie and still count as part of an arrow.
@@ -280,6 +294,46 @@ def _components(mask: np.ndarray, yellow: np.ndarray, ignore: np.ndarray) -> lis
     return blobs
 
 
+def _with_a_like_neighbour(candidates: list[_Blob]) -> list[_Blob]:
+    """The candidates with another one close by whose area is within NEIGHBOUR_AREA of theirs. A scrap
+    or a smudge has no such partner; an arrow has its neighbour in the row, whatever the angle."""
+    kept = []
+    for blob in candidates:
+        reach = NEIGHBOUR_REACH * max(blob.width, blob.height)
+        if any(
+            other is not blob
+            and np.hypot(*(other.centre - blob.centre)) <= reach
+            and NEIGHBOUR_AREA[0] <= other.area / blob.area <= NEIGHBOUR_AREA[1]
+            for other in candidates
+        ):
+            kept.append(blob)
+    return kept
+
+
+def _breaks_the_progression(row: list[_Blob], shape: tuple[int, int], scale: float) -> int | None:
+    """The number of the first arrow (counting from 1, along the row) whose size is off the steady
+    growth the rest follow, or None. Perspective scales the arrows by a steady factor from one end of
+    the row to the other, so their log areas lie on a line; an arrow with a piece hidden (an arm, a
+    hand) falls off it. An arrow touching the centre zone is left out: whatever the reticle adds or
+    hides there, its area is not to be trusted."""
+    height, width = shape
+    radius = max(1, round(ZONE_RADIUS * scale))
+    judged = []
+    for number, blob in enumerate(row, 1):
+        top, left = blob.origin[1], blob.origin[0]
+        rows, cols = np.nonzero(blob.mask)
+        near = np.hypot(cols + left - width // 2, rows + top - height // 2).min()
+        if near > radius:
+            judged.append(number - 1)
+    if len(judged) < MIN_ARROWS:
+        return None
+    index = np.array(judged)
+    logs = np.log([row[i].area for i in judged])
+    off = np.abs(logs - np.polyval(np.polyfit(index, logs, 1), index))
+    bad = np.flatnonzero(off > np.log(PROGRESSION_OFF))
+    return int(index[bad[0]]) + 1 if len(bad) else None
+
+
 def _row_of_arrows(candidates: list[_Blob]) -> list[_Blob]:
     """The candidates that lie on one line, the most of them; when several lines tie, the one with
     the biggest total area. Empty if none have three on a line."""
@@ -341,9 +395,7 @@ def _read_row(coloured, body, yellow, ignore, scale: float) -> CodeReading:
         and ARROW_SIDE[0] * scale <= b.width <= ARROW_SIDE[1] * scale
         and ARROW_SIDE[0] * scale <= b.height <= ARROW_SIDE[1] * scale
     ]
-    if candidates:
-        typical = float(np.median([c.area for c in candidates]))
-        candidates = [c for c in candidates if AREA_SPREAD[0] * typical <= c.area <= AREA_SPREAD[1] * typical]
+    candidates = _with_a_like_neighbour(candidates)
     row = _row_of_arrows(candidates)
     if not row:
         return CodeReading(CodeStatus.NONE, why="no row of arrows")
@@ -356,12 +408,14 @@ def _read_row(coloured, body, yellow, ignore, scale: float) -> CodeReading:
     if abs(tilt) > MAX_TILT_DEGREES:
         return CodeReading(CodeStatus.UNREADABLE, why=f"the row of arrows lies {tilt:.0f} degrees from horizontal")
     row = sorted(row, key=lambda b: float(b.centre @ line))
+    broken = _breaks_the_progression(row, coloured.shape, scale)
+    if broken is not None:
+        return CodeReading(CodeStatus.UNREADABLE, why=f"arrow {broken} is out of step in size, it may be partly hidden")
     steps = np.diff(np.array([b.centre @ line for b in row]))
-    gap = float(np.median(steps))
-    if not all(GAP_SPREAD[0] * gap <= s <= GAP_SPREAD[1] * gap for s in steps):
+    if not all(GAP_NEIGHBOUR[0] <= after / before <= GAP_NEIGHBOUR[1] for before, after in zip(steps, steps[1:])):
         return CodeReading(CodeStatus.UNREADABLE, why="the arrows are unevenly spaced, one may be hidden")
 
-    blocked = _what_hides_an_arrow(row, line, gap, coloured, body, yellow, ignore)
+    blocked = _what_hides_an_arrow(row, line, steps, coloured, body, yellow, ignore)
     if blocked is not None:
         return CodeReading(CodeStatus.UNREADABLE, why=blocked)
 
@@ -383,7 +437,7 @@ def _read_row(coloured, body, yellow, ignore, scale: float) -> CodeReading:
 
 
 def _what_hides_an_arrow(
-    row: list[_Blob], line: np.ndarray, gap: float, coloured, body, yellow, ignore
+    row: list[_Blob], line: np.ndarray, steps: np.ndarray, coloured, body, yellow, ignore
 ) -> str | None:
     """Why the Code may be longer than the row, or have an arrow missing from it, or None. A bright
     stub where the next arrow would be, at either end, is an arrow something is in the way of; so is
@@ -403,7 +457,10 @@ def _what_hides_an_arrow(
     between = [b for b in _components(body & ~taken, yellow, ignore) if b.area >= BETWEEN_MIN_AREA * typical]
 
     normal = np.array([-line[1], line[0]])
-    for end, direction, where in ((row[0], -1, "before the first arrow"), (row[-1], 1, "after the last arrow")):
+    middle = float(np.median(steps))
+    # Where a hidden arrow would be: one step on from the end arrow, the step the row ends with.
+    ends = ((row[0], -1, steps[0], "before the first arrow"), (row[-1], 1, steps[-1], "after the last arrow"))
+    for end, direction, gap, where in ends:
         expected = end.centre + direction * gap * line
         if not (side / 2 <= expected[0] <= width - side / 2 and side / 2 <= expected[1] <= height - side / 2):
             return "the Code runs to the edge of the area looked at"
@@ -416,7 +473,7 @@ def _what_hides_an_arrow(
     first, last = row[0].centre, row[-1].centre
     for stub in between:
         along, across = (stub.centre - first) @ line, (stub.centre - first) @ normal
-        if 0 <= along <= (last - first) @ line and abs(across) <= STUB_NEAR * gap:
+        if 0 <= along <= (last - first) @ line and abs(across) <= BETWEEN_NEAR * middle:
             return "something bright between the arrows, an arrow may be hidden"
     return None
 
