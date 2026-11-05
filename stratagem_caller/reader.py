@@ -87,11 +87,11 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
     scale = screen_height / REFERENCE_HEIGHT
     pixels = region[:, :, :3]
     white = pixels.min(axis=2) >= WHITE_THRESHOLD
-    codes, unreadable, found = _read_codes(white, scale)
+    codes, unreadable, found, _ = _read_codes(white, scale)
     # See-through arrows show cream wherever the ground behind them is dark, so look again
     # with cream counted as arrow-bright.
     cream = (pixels[:, :, 1:3].min(axis=2) >= CREAM_RED_GREEN_THRESHOLD) & (pixels[:, :, 0] >= CREAM_BLUE_THRESHOLD)
-    cream_codes, _, cream_found = _read_codes(cream, scale)
+    cream_codes, cream_unreadable, cream_found, cream_shifted = _read_codes(cream, scale)
     for slot in set(found) | set(cream_codes):
         cream_code = cream_codes.get(slot)
         if cream_code is not None and all(cream_code[i : i + 1] == d for i, d in found.get(slot, {}).items()):
@@ -104,6 +104,12 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
             # Cream arrows past the end of a white Code that do not make a Code with it: the
             # white ones may be only its start.
             del codes[slot]
+            unreadable.add(slot)
+    # Something covers arrows of a see-through row, so the white look saw none of it: wait for a
+    # clear view. Only clutter on valid arrow positions counts. A row whose arrows are off the
+    # grid is a menu still sliding in, which shows no unreadable Slots.
+    for slot in cream_unreadable - cream_shifted:
+        if slot not in codes:
             unreadable.add(slot)
 
     in_place = [slot for slot in range(1, MAX_SLOTS + 1) if _icon_in_place(region, slot, scale)]
@@ -121,10 +127,13 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
     )
 
 
-def _read_codes(mask: np.ndarray, scale: float) -> tuple[dict[int, str], set[int], dict[int, dict[int, str]]]:
+def _read_codes(
+    mask: np.ndarray, scale: float
+) -> tuple[dict[int, str], set[int], dict[int, dict[int, str]], set[int]]:
     """The Codes and unreadable Slots in a mask of arrow-bright pixels, and every Slot on
     whose line an arrow was recognised at all (read, unreadable or partly entered), with
-    the arrows found at valid positions on it: {arrow position: direction}."""
+    the arrows found at valid positions on it: {arrow position: direction}. The last is
+    the unreadable Slots whose arrows sit off the grid (a line still sliding in)."""
     _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
 
     # slot -> {arrow position in the Code: direction}
@@ -171,7 +180,7 @@ def _read_codes(mask: np.ndarray, scale: float) -> tuple[dict[int, str], set[int
             continue  # a gap: the player has entered part of the Code by hand
         codes[slot] = "".join(arrows[i] for i in range(len(arrows)))
 
-    return codes, unreadable, found | {slot: {} for slot in rejected if slot not in found}
+    return codes, unreadable, found | {slot: {} for slot in rejected if slot not in found}, rejected
 
 
 def _menu_open(in_place: list[int], codes: dict[int, str]) -> bool:

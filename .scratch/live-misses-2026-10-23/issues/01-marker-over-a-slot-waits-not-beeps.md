@@ -10,11 +10,19 @@ The care needed: the cream look was kept from making Slots unreadable because a 
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
-- [ ] The 14:30:28 grab is a menu fixture, and reading it gives Slot 2 unreadable (not a Code, not "cannot be called")
-- [ ] `menu_sliding_in` and every other menu fixture read as they do now (no new unreadable Slots, no Code lost)
-- [ ] All 47 saved beeps in `logs/failed_calls/` read as they do now, apart from Slots that become unreadable where something covers their arrows
+- [x] The 14:30:28 grab is a menu fixture, and reading it gives Slot 2 unreadable (not a Code, not "cannot be called")
+- [x] `menu_sliding_in` and every other menu fixture read as they do now (no new unreadable Slots, no Code lost)
+- [x] All 47 saved beeps in `logs/failed_calls/` read as they do now, apart from Slots that become unreadable where something covers their arrows
 - [ ] (player) In-game: a Trigger Key pressed while a marker covers the Slot's arrows Calls once the marker moves, or beeps after the usual unreadable limit
 
 ## Comments
+
+### 2026-11-04 hand-back
+
+- Fix in `stratagem_caller/reader.py`: `_read_codes` now also returns the Slots whose arrows are off the grid (sliding in). The merge adds the cream look's unreadable Slots to `unreadable` when the Slot has no Code and is not one of those shifted rows.
+- Fixture `fixtures/menu/marker_over_slot_arrows_resupply.png` (copy of the 14:30:28 grab; logs untouched). Test reads Slot 2 as unreadable, Codes elsewhere unchanged.
+- All 177 images (47 beeps + all menu fixtures) compared before/after: only 4 differ, all gain an unreadable Slot, no Code lost, `menu_open` and icons unchanged: 14:30:28 Slot 2 (the fixture), 14:47:24 Slot 2 (eye marker over Resupply's last arrow), 2026-10-26 21:16:07 Slot 5 (S1/P4 markers over arrows). Viewed both extras: genuine covered arrows. `menu_sliding_in` and all other fixtures unchanged.
+- Suite: 669 passed, 1 xfailed.
+- Left for Steven: the (player) in-game check. No deploy step.

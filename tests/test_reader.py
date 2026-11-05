@@ -152,6 +152,16 @@ def test_ping_over_the_last_arrow_makes_the_slot_unreadable():
     assert reading.codes == {3: "RRDLRD", 4: WARP_PACK, 5: "LDRURLU", 6: "DURDL"}
 
 
+def test_marker_over_the_arrows_of_a_see_through_row_makes_the_slot_unreadable():
+    # A white eye marker covers Resupply's last arrow (Slot 2). Its other arrows pass only as
+    # cream, so the white look sees nothing on the row; the cream look sees the marker and
+    # the Slot must wait for a clear view, not count as "cannot be called".
+    reading = _read("marker_over_slot_arrows_resupply")
+    assert 2 not in reading.codes
+    assert reading.unreadable == {2}
+    assert reading.codes == {3: "RDUULDD", 5: "LDRURLU", 6: WARP_PACK, 7: "DLDUL"}
+
+
 def test_lone_arrow_while_sliding_in_gives_no_code():
     reading = _read("lone_arrow_while_sliding_in")
     assert reading.codes == {}
