@@ -191,14 +191,12 @@ AREA_CODES = {
     "hellbomb_white_arrows_reticle_on_second": ("RLLUDL", 0),
     "hellbomb_white_arrows_square_on": ("LRUDRD", 0),
 }
-# Read wrong today: the reticle cuts the arrow under it apart, and on a steep angle the near arrows
-# are too big for the area filter. Remove a name here once ticket 06 reads it.
+# Read wrong today: on a steep angle the near arrows are too big for the area filter (live-misses-2026-10-23
+# ticket 02). Remove the name here once that ticket reads it.
 NOT_READ_YET = {
-    "eject_reticle_on_fourth_arrow",
     "eject_steep_angle_reticle_on_fourth_arrow",
-    "eject_finger_near_first_arrow",
 }
-NOT_YET = pytest.mark.xfail(strict=True, reason="ticket terminal-codes/06")
+NOT_YET = pytest.mark.xfail(strict=True, reason="ticket live-misses-2026-10-23/02")
 
 
 def code_area_fixture(name):
@@ -252,15 +250,22 @@ def draw_reticle(region, kind):
 RETICLES = ["grey_crosshair", "green_dot", "orange_chevron", "wide_white_ring"]
 
 
-@pytest.mark.parametrize(
-    "kind", [pytest.param(k, marks=NOT_YET) if k == "green_dot" else k for k in RETICLES]
-)
+@pytest.mark.parametrize("kind", RETICLES)
 def test_any_reticle_over_the_middle_arrow_still_reads(kind):
     # SYNTHETIC: different weapons draw different reticles at the screen's centre. Whatever its shape
-    # or colour, the arrow under it is read. (The grey crosshair reads today only because its ticks
-    # join the pieces the pink reticle cuts the arrow into.)
+    # or colour, the arrow under it is read.
     reading = read_area(draw_reticle(code_area_fixture("login_reticle_on_third_arrow"), kind))
     assert (reading.status, reading.code) == (CodeStatus.READ, "RLLUL"), reading
+
+
+def test_a_sliver_of_the_first_arrow_still_means_a_hidden_arrow():
+    # SYNTHETIC: the arm covers most of the first arrow but its edge shows, on the row. Unlike a
+    # fingertip beside the row (eject_finger_near_first_arrow), that is an arrow in the way.
+    region = code_area_fixture("extraction_nothing_entered").copy()
+    region[300:400, 730:772] = 25
+    reading = read_area(region)
+    assert reading.status is CodeStatus.UNREADABLE, reading
+    assert "before the first arrow" in reading.why
 
 
 @pytest.mark.parametrize("kind", RETICLES)
