@@ -103,6 +103,17 @@ def test_startup_says_what_it_says_today_for_the_tested_screen_height():
     assert run.logged == [] and run.notified == []
 
 
+def test_startup_says_the_terminal_key_types_the_code():
+    run = Recorder(console=True)
+    describe_startup(run.reporter, SETTINGS, 2160, Path("logs/x.log"))
+    lines = [line for line in run.printed if "Terminal Key" in line]
+    assert len(lines) == 1
+    line = lines[0]
+    assert "types the Code" in line
+    assert "not read" not in line and "beeps for now" not in line
+    assert "—" not in line
+
+
 def test_an_untested_screen_height_is_a_warning_handed_back_for_the_started_notification():
     run = Recorder(console=False)
     warnings = describe_startup(run.reporter, SETTINGS, 1440, Path("logs/x.log"))
