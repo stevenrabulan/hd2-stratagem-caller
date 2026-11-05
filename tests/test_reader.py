@@ -100,6 +100,9 @@ def test_icon_is_returned_for_each_slot_whose_icon_is_in_place():
         ("mission_stratagem_inserted", range(1, 9)),
         ("ping_over_last_arrow", range(1, 7)),
         ("menu_closed_bright_sky", []),
+        # Incinerator FRV (Slot 3) draws a dotted border: half of each edge is sharp, in dashes.
+        ("grey_arrows_incinerator_frv", range(1, 9)),
+        ("grey_arrows_gas_mortar_sentry", range(1, 8)),
     ],
 )
 def test_reading_reports_every_slot_with_an_icon_in_place_callable_or_not(name, slots):

@@ -33,6 +33,10 @@ CLUTTER_PIXELS = 10
 # colour channels) from the pixels just outside it.
 ICON_EDGE_CONTRAST = 40
 ICON_EDGE_SHARE = 0.6
+# A dotted border (Incinerator FRV) is sharp only on its dashes: about half of every edge, in
+# several separate runs. An Icon whose four edges all look like that is in place too.
+DOTTED_EDGE_SHARE = (0.45, 0.55)
+DOTTED_EDGE_MIN_DASHES = 5
 # The menu counts as open when this many neighbouring Slots show an Icon in place.
 ICONS_FOR_OPEN_MENU = 4
 
@@ -224,8 +228,13 @@ def _icon_in_place(region: np.ndarray, slot: int, scale: float) -> bool:
         return False
     img = region[:, :, :3].astype(np.int16)
 
-    def sharp(inside: np.ndarray, outside: np.ndarray) -> bool:
-        return (np.abs(inside - outside).sum(axis=-1) > ICON_EDGE_CONTRAST).mean() >= ICON_EDGE_SHARE
+    def sharpness(inside: np.ndarray, outside: np.ndarray) -> tuple[bool, bool]:
+        """Whether this edge is sharp along most of its length, and whether it is dotted."""
+        along = np.abs(inside - outside).sum(axis=-1) > ICON_EDGE_CONTRAST
+        share = along.mean()
+        dashes = int((along[1:] & ~along[:-1]).sum()) + int(along[0])
+        dotted = DOTTED_EDGE_SHARE[0] <= share <= DOTTED_EDGE_SHARE[1] and dashes >= DOTTED_EDGE_MIN_DASHES
+        return share >= ICON_EDGE_SHARE, dotted
 
     across = slice(left + inset, right - inset)
     down = slice(top + inset, bottom - inset)
@@ -235,7 +244,8 @@ def _icon_in_place(region: np.ndarray, slot: int, scale: float) -> bool:
         (img[down, left + near : left + near + band], img[down, left - near - band : left - near], 1),
         (img[down, right - near - band : right - near], img[down, right + near : right + near + band], 1),
     )
-    return all(sharp(a.mean(axis=e), b.mean(axis=e)) for a, b, e in edges)
+    looks = [sharpness(a.mean(axis=e), b.mean(axis=e)) for a, b, e in edges]
+    return all(sharp for sharp, _ in looks) or all(dotted for _, dotted in looks)
 
 
 def _cluttered(clutter: np.ndarray, slot: int, length: int, scale: float) -> bool:
