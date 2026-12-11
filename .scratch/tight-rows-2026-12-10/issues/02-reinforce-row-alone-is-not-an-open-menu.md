@@ -1,6 +1,6 @@
 # 02: A Reinforce row alone is not an open menu
 
-Status: needs-triage
+Status: ready-for-human
 
 **Problem:** 7 of 7 "Call UDRLU not taken" on 2026-12-10 (22:09 to 22:14) typed Reinforce into a menu that was not open. The game never took the Code.
 
@@ -11,3 +11,15 @@ Status: needs-triage
 **Also seen:** with rows now read on the fitted spacing, a flashed row can read as a Code in a closed menu (Slot 4 DULDURDU in `221050`, Slot 6 "R" in `221329`, where the second arrow is grey).
 
 **To decide:** what tells a dead player's open menu from a closed one with the Reinforce row showing? For example: the list bracket at the left, or requiring a second Icon in place unless the Reinforce count badge is absent. Needs frames of a real dead player's menu at the new spacing.
+
+**Decided (2026-12-11):** a dead player cannot call Reinforce or any other Stratagem, and a menu showing while dead is a game bug. Those frames are ignored, so a Reinforce row alone never means an open menu.
+
+**What was built:**
+- `_menu_open` in `stratagem_caller/reader.py` no longer counts `1 in codes` as open. Only four neighbouring Icons in place make an open menu.
+- `ArmingWindow._resolve` in `stratagem_caller/arming.py` calls only when the menu is confirmed open (two open Readings in a row). Until then a Trigger Key is held, so a Code read in a closed menu (the Reinforce row, or a flashed row such as Slot 4 DULDURDU in `221050`) is never typed.
+
+**Fixtures:** `open_menu_only_reinforce` renamed to `reinforce_row_alone` (it may have been a dead player's menu, now a case not to read). Added `closed_menu_reinforce_and_flashed_row` (`221050`), `closed_menu_reinforce_and_row_off_cooldown` (`221329`), `closed_menu_reinforce_and_inbound_row` (`221418`). All read as not open.
+
+## In-game check
+
+- [ ] With a teammate down, press the Call Key and a Trigger Key right away: the Code is typed once the menu is open, and the game takes it.

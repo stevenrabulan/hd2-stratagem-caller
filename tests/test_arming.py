@@ -135,6 +135,29 @@ def test_menu_still_opening_holds_the_key_and_waits_for_the_menu():
     assert s.see(OPEN, 0.6) == Outcome("call", "DLRDLR")
 
 
+def test_code_showing_in_a_closed_menu_is_never_called():
+    # With a teammate down the closed menu keeps the Reinforce row and its Code showing, and
+    # a row flashed further down can read as a Code too. Typed then, the game ignores it.
+    reinforce_row = Reading(codes={1: "UDRLU", 4: "DULDURDU"})
+    s = Script()
+    assert s.see(reinforce_row, 0.1, 0.15) is None
+    assert s.window.press(1, now=0.16) == Press(True, None)
+    assert s.see(reinforce_row, 0.2, 0.25) is None
+    # Held until the menu is open, then called from the open menu's Readings.
+    assert s.see(OPEN, 0.3) is None
+    assert s.see(OPEN, 0.35) == Outcome("call", "DDUR")
+
+
+def test_flashed_row_in_a_closed_menu_is_never_called():
+    flashed = Reading(codes={1: "UDRLU", 4: "DULDURDU"})
+    s = Script()
+    assert s.see(flashed, 0.1, 0.15) is None
+    assert s.window.press(4, now=0.16) == Press(True, None)
+    assert s.see(flashed, 0.2, 0.25) is None
+    assert s.see(OPEN, 0.3) is None
+    assert s.see(OPEN, 0.35) == Outcome("call", "UUDD")
+
+
 def test_key_is_handed_back_when_no_menu_ever_appears():
     s = Script()
     s.window.press(2, now=0.05)

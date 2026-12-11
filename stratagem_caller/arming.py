@@ -241,7 +241,9 @@ class ArmingWindow:
 
     def _resolve(self, slot: int, now: float) -> Outcome | None:
         """What the last two Readings settle for `slot`, if anything."""
-        if self._previous is None or self._latest is None or self._in_doubt_or_closing():
+        # A closed menu can show Codes too (the Reinforce row with a teammate down, a flashed
+        # row), and typed then they go nowhere: only an open menu's Codes are called.
+        if not self._confirmed_open() or self._in_doubt_or_closing():
             return None
         code = self._latest.codes.get(slot)
         if code is not None and code == self._previous.codes.get(slot):

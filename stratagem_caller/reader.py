@@ -158,7 +158,7 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
         codes=codes,
         unreadable=unreadable,
         icons=icons,
-        menu_open=_menu_open(in_place, codes),
+        menu_open=_menu_open(in_place),
         slot_pitch=pitch,
     )
 
@@ -285,16 +285,16 @@ def _read_codes(
     return codes, unreadable, found | {slot: {} for slot in rejected if slot not in found}, rejected
 
 
-def _menu_open(in_place: list[int], codes: dict[int, str]) -> bool:
+def _menu_open(in_place: list[int]) -> bool:
     """An open menu is a column of Icons in their places. Rows that are still
     sliding in have no Icon in place yet, and a closed menu shows at most a few
-    separate rows, as they come off cooldown. The only open menu that small is a
-    dead player's, which lists Reinforce (Slot 1) alone, with its Code."""
+    separate rows, as they come off cooldown. With a teammate down, a closed menu
+    also keeps the Reinforce row (Slot 1) showing, with its Code."""
     run = longest = 0
     for slot in range(1, MAX_SLOTS + 1):
         run = run + 1 if slot in in_place else 0
         longest = max(longest, run)
-    return longest >= ICONS_FOR_OPEN_MENU or 1 in codes
+    return longest >= ICONS_FOR_OPEN_MENU
 
 
 def _icon_in_place(region: np.ndarray, slot: int, scale: float, pitch: float) -> bool:

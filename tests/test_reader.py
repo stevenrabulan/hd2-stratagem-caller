@@ -98,7 +98,7 @@ def test_icon_is_returned_for_each_slot_whose_icon_is_in_place():
     "name, slots",
     [
         ("open_menu_nothing_callable", range(1, 8)),
-        ("open_menu_only_reinforce", [1]),
+        ("reinforce_row_alone", [1]),
         ("mission_stratagem_inserted", range(1, 9)),
         ("ping_over_last_arrow", range(1, 7)),
         ("menu_closed_bright_sky", []),
@@ -234,17 +234,25 @@ def test_menu_still_sliding_in_does_not_report_open_yet():
     assert not _read("lone_arrow_while_sliding_in").menu_open
 
 
-def test_a_row_showing_without_the_menu_open_is_not_an_open_menu():
-    # The game briefly shows a single row (here Resupply coming off cooldown)
-    # beside the collapsed header while the menu is closed.
-    assert not _read("closed_menu_one_row_showing").menu_open
-
-
-def test_menu_with_only_reinforce_available_is_open():
-    # A dead player's menu lists only Reinforce, with its Code.
-    reading = _read("open_menu_only_reinforce")
-    assert reading.menu_open
-    assert reading.codes == {1: "UDRLU"}
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Resupply coming off cooldown, beside the collapsed header.
+        "closed_menu_one_row_showing",
+        "reinforce_row_alone",
+        # Hellbomb flashes further down beside the Reinforce row.
+        "closed_menu_reinforce_and_flashed_row",
+        # Orbital Laser comes off cooldown beside the Reinforce row.
+        "closed_menu_reinforce_and_row_off_cooldown",
+        # A 380mm Barrage "Inbound" beside the Reinforce row.
+        "closed_menu_reinforce_and_inbound_row",
+    ],
+)
+def test_rows_showing_without_the_menu_open_are_not_an_open_menu(name):
+    # The game briefly shows single rows beside the collapsed header while the menu is
+    # closed, and with a teammate down it keeps the Reinforce row, with its Code, showing.
+    # A dead player cannot call anything, so a menu showing while dead is not a case to read.
+    assert not _read(name).menu_open
 
 
 # Since 2026-12-08 the game sometimes draws the menu's rows closer together than the 104.4 px
@@ -287,5 +295,5 @@ def test_usual_rows_keep_the_usual_spacing(name):
 
 
 def test_a_menu_with_no_arrows_below_slot_1_keeps_the_usual_spacing():
-    assert _read("open_menu_only_reinforce").slot_pitch == reader.SLOT_PITCH
+    assert _read("reinforce_row_alone").slot_pitch == reader.SLOT_PITCH
     assert read_menu(np.zeros((1500, 800, 3), np.uint8)).slot_pitch == reader.SLOT_PITCH
