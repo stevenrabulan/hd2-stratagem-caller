@@ -1,8 +1,10 @@
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
+from stratagem_caller import reader
 from stratagem_caller.reader import read_menu
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "menu"
@@ -243,3 +245,47 @@ def test_menu_with_only_reinforce_available_is_open():
     reading = _read("open_menu_only_reinforce")
     assert reading.menu_open
     assert reading.codes == {1: "UDRLU"}
+
+
+# Since 2026-12-08 the game sometimes draws the menu's rows closer together than the 104.4 px
+# (at 4K) the older captures show, and not always by the same amount. Slot 1 stays where it
+# was; every Slot below drifts further from where a fixed spacing expects it.
+TIGHT_ROWS = {
+    # Rows 98.3 px apart. A fixed spacing read only Slots 1 and 2.
+    "tight_rows_eight_slots": (
+        {1: "UDRLU", 2: RESUPPLY, 3: "RDUULDD", 4: "DDLUU", 5: "DDLUR", 6: "RDURD", 7: WARP_PACK, 8: "DURRL"},
+        98.3,
+    ),
+    # Rows 96.5 px apart; Slots 2 and 6 are on cooldown.
+    "tighter_rows_with_cooldowns": ({1: "UDRLU", 3: "UULUR", 4: "RDURD", 5: "URR", 7: "DDULR"}, 96.5),
+}
+
+
+@pytest.mark.parametrize("name", TIGHT_ROWS)
+def test_rows_closer_together_than_usual_are_all_read(name):
+    codes, _ = TIGHT_ROWS[name]
+    reading = _read(name)
+    assert reading.codes == codes
+    assert reading.unreadable == set()
+
+
+@pytest.mark.parametrize("name", TIGHT_ROWS)
+def test_reading_reports_the_spacing_of_the_rows_it_read(name):
+    _, pitch = TIGHT_ROWS[name]
+    assert _read(name).slot_pitch == pytest.approx(pitch, abs=0.6)
+
+
+def test_icons_are_found_on_rows_closer_together_than_usual():
+    reading = _read("tighter_rows_with_cooldowns")
+    assert reading.menu_open
+    assert {1, 3, 4, 5, 6, 7} <= set(reading.icons)
+
+
+@pytest.mark.parametrize("name", ["some_on_cooldown", "mission_stratagem_inserted", "seven_arrow_code_at_slot_3"])
+def test_usual_rows_keep_the_usual_spacing(name):
+    assert _read(name).slot_pitch == reader.SLOT_PITCH
+
+
+def test_a_menu_with_no_arrows_below_slot_1_keeps_the_usual_spacing():
+    assert _read("open_menu_only_reinforce").slot_pitch == reader.SLOT_PITCH
+    assert read_menu(np.zeros((1500, 800, 3), np.uint8)).slot_pitch == reader.SLOT_PITCH

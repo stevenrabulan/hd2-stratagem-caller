@@ -8,7 +8,7 @@ presses and the times they happened.
 from dataclasses import dataclass
 from enum import Enum
 
-from .reader import Reading
+from .reader import SLOT_PITCH, Reading
 
 # After a Call Key press the menu may take this long to slide in and become
 # readable (the captures show 250 ms to 500 ms); not seeing it is not "closed" yet.
@@ -117,6 +117,7 @@ class ArmingWindow:
         self._seen_open = False  # confirmed open since the press (and not closing)
         # The Slots whose Icon was in place when the menu was last confirmed open.
         self._icon_slots: frozenset[int] = frozenset()
+        self._slot_pitch = SLOT_PITCH  # the spacing of the rows those Icons were found on
         self._open_since: float | None = None  # start of the current confirmed stretch
         self._not_open_readings = 0
         self._doubt_since: float | None = None  # first of a run of not-open Readings
@@ -135,6 +136,10 @@ class ArmingWindow:
         also when Trigger Keys start to act. None once the Call Key closes the menu,
         a Call is made or the watch ends. They stay up while the watch is in doubt."""
         return self._icon_slots if self._seen_open and not self.done else frozenset()
+
+    def key_cap_pitch(self) -> float:
+        """The spacing of the menu's rows (pixels at 4K) that `key_cap_slots` were found on."""
+        return self._slot_pitch
 
     def press(self, slot: int, now: float) -> Press:
         """A Trigger Key went down."""
@@ -209,6 +214,7 @@ class ArmingWindow:
         if self._closing_since is None:
             self._seen_open = True
             self._icon_slots = frozenset(self._latest.icons)
+            self._slot_pitch = self._latest.slot_pitch
             if self._open_since is None:
                 self._open_since = now
 

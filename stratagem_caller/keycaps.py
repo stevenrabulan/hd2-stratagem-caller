@@ -57,14 +57,20 @@ def cap_text(key_name: str) -> str:
     return SHORT_NAMES.get(key_name.lower(), key_name.upper())
 
 
-def render_key_caps(names: dict[int, str], screen_height: int, red: frozenset[int] = frozenset()) -> np.ndarray:
+def render_key_caps(
+    names: dict[int, str],
+    screen_height: int,
+    red: frozenset[int] = frozenset(),
+    slot_pitch: float = reader.SLOT_PITCH,
+) -> np.ndarray:
     """The Key Cap column with a Key Cap for each Slot in `names` (Slot -> key name), the
-    fill red for those Slots also in `red`. A Slot in `red` without a Key Cap gets none."""
+    fill red for those Slots also in `red`. A Slot in `red` without a Key Cap gets none.
+    `slot_pitch` is the spacing of the menu's rows (pixels at 4K), as the Reading found it."""
     s = screen_height / reader.REFERENCE_HEIGHT
     left, _, width, height = column_box(screen_height)
     img = np.zeros((height, width, 4), np.uint8)
     for slot, name in names.items():
-        middle = reader.ICON_TOP + reader.ICON_SIZE / 2 + (slot - 1) * reader.SLOT_PITCH
+        middle = reader.ICON_TOP + reader.ICON_SIZE / 2 + (slot - 1) * slot_pitch
         _draw_key_cap(
             img, cap_text(name), RED if slot in red else YELLOW, s, left=CAP_LEFT, right=CAP_RIGHT, middle=middle, origin_x=left
         )
