@@ -16,6 +16,8 @@ Status: ready-for-human
 
 **Known limit:** a menu with no arrow below Slot 1 (every Stratagem on cooldown) keeps the usual spacing. On tight rows such a menu may read as closed.
 
+**Fallback rejected (2026-12-12):** reusing the last fitted spacing when there are no arrows to fit would turn closed views into open menus. `closed_menu_tight_rows_reinforce_and_inbound_rows` (from `logs/failed_calls/20261211-113409-654-not-taken.png`) lines up 4 Icons at 100.3 px but stays closed at 104.4. It is now a fixture that must read closed. A stale tight spacing also reads usual-spacing open menus with everything on cooldown (`20261208-224013-881.png`) as closed. No saved frame shows the limit above being hit. If it is, the fix is the list bracket at the left of an open menu as the open check, not a remembered spacing.
+
 ## In-game check
 
 - [ ] On a mission where the menu rows look tight, Trigger Keys for Slots 3 to 8 Call, and every Slot has its Key Cap beside its Icon.

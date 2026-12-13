@@ -246,6 +246,10 @@ def test_menu_still_sliding_in_does_not_report_open_yet():
         "closed_menu_reinforce_and_row_off_cooldown",
         # A 380mm Barrage "Inbound" beside the Reinforce row.
         "closed_menu_reinforce_and_inbound_row",
+        # Three "Inbound" rows stacked under the Reinforce row, on tight spacing. Read at
+        # tight spacing it lines up 4 Icons, so the usual spacing must stay the fallback
+        # when there are no arrows below Slot 1 to fit.
+        "closed_menu_tight_rows_reinforce_and_inbound_rows",
     ],
 )
 def test_rows_showing_without_the_menu_open_are_not_an_open_menu(name):
