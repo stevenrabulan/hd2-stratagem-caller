@@ -8,6 +8,10 @@ A companion tool for Helldivers 2 that reads the player's available stratagems o
 A call-in the player can request during a mission, whether chosen in the loadout or granted by the mission.
 _Avoid_: Strategem, strat, call-in
 
+**Mission Stratagem**:
+A Stratagem the mission grants rather than the player's loadout, such as a Hellbomb near an objective. It appears in the Stratagem Menu only while the mission offers it.
+_Avoid_: Temporary stratagem, objective stratagem, dynamic stratagem
+
 **Stratagem Menu**:
 The in-game list of currently available stratagems, shown when the player presses the Call Key.
 _Avoid_: Stratagem list, HUD list, wheel

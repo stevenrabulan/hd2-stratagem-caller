@@ -125,6 +125,7 @@ class App:
             key_caps=self.router.key_caps,
             red_key_caps=self.router.red_key_caps,
             terminal_key_cap=self.router.terminal_key_cap,
+            slot_pitch=self.router.slot_pitch,
             monitor=monitor,
             stop=self._quit,
             on_failure=self._overlay_failed,

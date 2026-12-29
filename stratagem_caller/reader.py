@@ -15,7 +15,16 @@ REFERENCE_HEIGHT = 2160
 REGION_WIDTH = 800
 REGION_HEIGHT = 1500
 
+# Rows of the menu, top to top. Slot 1 never moves, but since 2026-12-08 the game sometimes
+# draws the rows closer together (measured 96.5 to 100.5 at 4K, varying between menus), so each
+# Reading fits the spacing from where its arrows sit. This is the spacing when nothing below
+# Slot 1 shows an arrow to fit it from.
 SLOT_PITCH = 104.4
+# Spacings the fit tries. Narrow enough that half or double a real spacing is never tried.
+SLOT_PITCH_RANGE = (90.0, 112.0)
+SLOT_PITCH_STEP = 0.25
+# How far from a Slot's line (in Slots) an arrow may sit and still belong to it.
+SLOT_LINE_TOLERANCE = 0.08
 FIRST_ARROW_TOP = 215.0
 FIRST_ARROW_LEFT = 237.0
 ARROW_PITCH = 43.3
@@ -33,6 +42,10 @@ CLUTTER_PIXELS = 10
 # colour channels) from the pixels just outside it.
 ICON_EDGE_CONTRAST = 40
 ICON_EDGE_SHARE = 0.6
+# A dotted border (Incinerator FRV) is sharp only on its dashes: about half of every edge, in
+# several separate runs. An Icon whose four edges all look like that is in place too.
+DOTTED_EDGE_SHARE = (0.45, 0.55)
+DOTTED_EDGE_MIN_DASHES = 5
 # The menu counts as open when this many neighbouring Slots show an Icon in place.
 ICONS_FOR_OPEN_MENU = 4
 
@@ -45,6 +58,15 @@ WHITE_THRESHOLD = 225
 # green, 140 blue) and entered (yellow) ones (blue near 0).
 CREAM_RED_GREEN_THRESHOLD = 205
 CREAM_BLUE_THRESHOLD = 150
+# Some planets draw every callable arrow grey (measured: about R176 G173 B142, 64% opaque over
+# near-black ground), below both looks above. Brightness cannot tell them from arrows the game
+# dims after the player types a direction by hand (48 to 70% opaque). The game dims rows only
+# beside rows that stay bright, so a third look is used only when neither earlier look
+# recognised an arrow anywhere in the menu. A pixel is arrow-grey when red and green clear
+# the first threshold and blue is at least the share of the lower of them; entered (yellow)
+# arrows have blue near 0.
+GREY_RED_GREEN_THRESHOLD = 120
+GREY_BLUE_SHARE = 0.7
 
 
 @dataclass(frozen=True)
@@ -74,6 +96,8 @@ class Reading:
     unreadable: set[int] = field(default_factory=set)
     icons: dict[int, np.ndarray] = field(default_factory=dict)
     menu_open: bool = False
+    # The spacing of the menu's rows this Reading fitted, top to top, in pixels at 4K.
+    slot_pitch: float = SLOT_PITCH
 
 
 def region_size(screen_height: int) -> tuple[int, int]:
@@ -86,12 +110,15 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
     """Read the top-left screen region (BGR, at least region_size big)."""
     scale = screen_height / REFERENCE_HEIGHT
     pixels = region[:, :, :3]
-    white = pixels.min(axis=2) >= WHITE_THRESHOLD
-    codes, unreadable, found = _read_codes(white, scale)
+    white = _blobs(pixels.min(axis=2) >= WHITE_THRESHOLD, scale)
     # See-through arrows show cream wherever the ground behind them is dark, so look again
     # with cream counted as arrow-bright.
-    cream = (pixels[:, :, 1:3].min(axis=2) >= CREAM_RED_GREEN_THRESHOLD) & (pixels[:, :, 0] >= CREAM_BLUE_THRESHOLD)
-    cream_codes, _, cream_found = _read_codes(cream, scale)
+    cream = _blobs(
+        (pixels[:, :, 1:3].min(axis=2) >= CREAM_RED_GREEN_THRESHOLD) & (pixels[:, :, 0] >= CREAM_BLUE_THRESHOLD), scale
+    )
+    pitch = _slot_pitch(white.arrow_tops(scale) + cream.arrow_tops(scale))
+    codes, unreadable, found, _ = _read_codes(white, scale, pitch)
+    cream_codes, cream_unreadable, cream_found, cream_shifted = _read_codes(cream, scale, pitch)
     for slot in set(found) | set(cream_codes):
         cream_code = cream_codes.get(slot)
         if cream_code is not None and all(cream_code[i : i + 1] == d for i, d in found.get(slot, {}).items()):
@@ -105,27 +132,111 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
             # white ones may be only its start.
             del codes[slot]
             unreadable.add(slot)
+    # Something covers arrows of a see-through row, so the white look saw none of it: wait for a
+    # clear view. Only clutter on valid arrow positions counts. A row whose arrows are off the
+    # grid is a menu still sliding in, which shows no unreadable Slots.
+    for slot in cream_unreadable - cream_shifted:
+        if slot not in codes:
+            unreadable.add(slot)
 
-    in_place = [slot for slot in range(1, MAX_SLOTS + 1) if _icon_in_place(region, slot, scale)]
+    if not found and not cream_found:
+        # No row is white or cream anywhere, so no dimmed row can be told from a callable one by
+        # its neighbours: the game may be drawing every callable arrow grey. Look a third time.
+        red_green = pixels[:, :, 1:3].min(axis=2)
+        grey = _blobs((red_green >= GREY_RED_GREEN_THRESHOLD) & (pixels[:, :, 0] >= GREY_BLUE_SHARE * red_green), scale)
+        pitch = _slot_pitch(grey.arrow_tops(scale))
+        codes, _, _, _ = _read_codes(grey, scale, pitch)
+
+    in_place = [slot for slot in range(1, MAX_SLOTS + 1) if _icon_in_place(region, slot, scale, pitch)]
     size = round(ICON_SIZE * scale)
     left = round(ICON_LEFT * scale)
     icons = {}
     for slot in in_place:
-        top = round((ICON_TOP + (slot - 1) * SLOT_PITCH) * scale)
+        top = round((ICON_TOP + (slot - 1) * pitch) * scale)
         icons[slot] = region[top : top + size, left : left + size].copy()
     return Reading(
         codes=codes,
         unreadable=unreadable,
         icons=icons,
-        menu_open=_menu_open(in_place, codes),
+        menu_open=_menu_open(in_place),
+        slot_pitch=pitch,
     )
 
 
-def _read_codes(mask: np.ndarray, scale: float) -> tuple[dict[int, str], set[int], dict[int, dict[int, str]]]:
-    """The Codes and unreadable Slots in a mask of arrow-bright pixels, and every Slot on
-    whose line an arrow was recognised at all (read, unreadable or partly entered), with
-    the arrows found at valid positions on it: {arrow position: direction}."""
+@dataclass(frozen=True)
+class _Blobs:
+    """The connected blobs of a mask of arrow-bright pixels, and the direction of each blob
+    shaped like an arrow glyph (wherever it is)."""
+
+    labels: np.ndarray
+    stats: np.ndarray
+    directions: dict[int, str]
+
+    def arrow_tops(self, scale: float) -> list[float]:
+        """The top of every arrow-shaped blob that sits on the arrow grid across (at a valid
+        position in a Code), in pixels at 4K. A line still sliding in is off that grid."""
+        tops = []
+        for label in self.directions:
+            x, y = int(self.stats[label, cv2.CC_STAT_LEFT]), int(self.stats[label, cv2.CC_STAT_TOP])
+            arrow_pos = (x / scale - FIRST_ARROW_LEFT) / ARROW_PITCH
+            if round(arrow_pos) >= 0 and abs(arrow_pos - round(arrow_pos)) <= 0.15:
+                tops.append(y / scale)
+        return tops
+
+
+def _blobs(mask: np.ndarray, scale: float) -> _Blobs:
     _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+    size = ARROW_SIZE * scale
+    directions = {}
+    for label in range(1, len(stats)):
+        x, y, w, h, _area = (int(v) for v in stats[label])
+        if not (0.8 * size <= w <= 1.25 * size and 0.8 * size <= h <= 1.25 * size):
+            continue  # far too big or small for an arrow; _direction would refuse it too
+        direction = _direction(labels[y : y + h, x : x + w] == label, scale)
+        if direction is not None:
+            directions[label] = direction
+    return _Blobs(labels, stats, directions)
+
+
+def _slot_pitch(arrow_tops: list[float]) -> float:
+    """The spacing of the menu's rows that puts the most arrows on a Slot's line, fitted to
+    them. Slot 1's line is fixed, so only arrows below it say anything about the spacing. The
+    usual spacing whenever it puts as many arrows on a line as any other: Icons are checked
+    pixel-close, and a fit to arrow tops a pixel off would move the lower Icons off theirs."""
+    below = np.array([top - FIRST_ARROW_TOP for top in arrow_tops if top - FIRST_ARROW_TOP > SLOT_PITCH_RANGE[0] / 2])
+
+    def on_line(pitch: float) -> np.ndarray:
+        rows = np.round(below / pitch)
+        return (rows >= 1) & (rows < MAX_SLOTS) & (np.abs(below / pitch - rows) <= SLOT_LINE_TOLERANCE)
+
+    if below.size == 0:
+        return SLOT_PITCH
+    usual = int(on_line(SLOT_PITCH).sum())
+    best: tuple[int, float, float] | None = None  # (arrows on a line, -their distance off it, spacing)
+    for pitch in np.arange(SLOT_PITCH_RANGE[0], SLOT_PITCH_RANGE[1] + SLOT_PITCH_STEP / 2, SLOT_PITCH_STEP):
+        fits = on_line(pitch)
+        rows = np.round(below / pitch)
+        score = (int(fits.sum()), -float(np.abs(below - rows * pitch)[fits].sum()), float(pitch))
+        if best is None or score[:2] > best[:2]:
+            best = score
+    assert best is not None
+    if best[0] <= usual:
+        return SLOT_PITCH
+    # Refine: least squares over the arrows on a line, through Slot 1's line.
+    fits = on_line(best[2])
+    rows, below = np.round(below / best[2])[fits], below[fits]
+    return float((rows * below).sum() / (rows * rows).sum())
+
+
+def _read_codes(
+    blobs: _Blobs, scale: float, pitch: float
+) -> tuple[dict[int, str], set[int], dict[int, dict[int, str]], set[int]]:
+    """The Codes and unreadable Slots in the blobs of a mask of arrow-bright pixels, on rows
+    `pitch` apart (pixels at 4K), and every Slot on
+    whose line an arrow was recognised at all (read, unreadable or partly entered), with
+    the arrows found at valid positions on it: {arrow position: direction}. The last is
+    the unreadable Slots whose arrows sit off the grid (a line still sliding in)."""
+    labels, stats = blobs.labels, blobs.stats
 
     # slot -> {arrow position in the Code: direction}
     found: dict[int, dict[int, str]] = {}
@@ -133,11 +244,11 @@ def _read_codes(mask: np.ndarray, scale: float) -> tuple[dict[int, str], set[int
     is_arrow = np.zeros(len(stats), dtype=bool)
     for label in range(1, len(stats)):
         x, y, w, h, _area = (int(v) for v in stats[label])
-        slot_pos = (y / scale - FIRST_ARROW_TOP) / SLOT_PITCH
+        slot_pos = (y / scale - FIRST_ARROW_TOP) / pitch
         slot = round(slot_pos) + 1
-        if not 1 <= slot <= MAX_SLOTS or abs(slot_pos - round(slot_pos)) > 0.08:
+        if not 1 <= slot <= MAX_SLOTS or abs(slot_pos - round(slot_pos)) > SLOT_LINE_TOLERANCE:
             continue  # not on a slot line; clutter wherever it crosses one
-        direction = _direction(labels[y : y + h, x : x + w] == label, scale)
+        direction = blobs.directions.get(label)
         if direction is None:
             continue  # clutter: a glow, a status text, bright scenery
         is_arrow[label] = True
@@ -162,7 +273,7 @@ def _read_codes(mask: np.ndarray, scale: float) -> tuple[dict[int, str], set[int
     for slot, arrows in sorted(found.items()):
         if slot in rejected:
             continue
-        if _cluttered(clutter, slot, max(arrows) + 1, scale):
+        if _cluttered(clutter, slot, max(arrows) + 1, scale, pitch):
             # Some arrows recognised, but bright clutter on the line may hide
             # the rest of the Code: wait for a clean view.
             unreadable.add(slot)
@@ -171,24 +282,24 @@ def _read_codes(mask: np.ndarray, scale: float) -> tuple[dict[int, str], set[int
             continue  # a gap: the player has entered part of the Code by hand
         codes[slot] = "".join(arrows[i] for i in range(len(arrows)))
 
-    return codes, unreadable, found | {slot: {} for slot in rejected if slot not in found}
+    return codes, unreadable, found | {slot: {} for slot in rejected if slot not in found}, rejected
 
 
-def _menu_open(in_place: list[int], codes: dict[int, str]) -> bool:
+def _menu_open(in_place: list[int]) -> bool:
     """An open menu is a column of Icons in their places. Rows that are still
     sliding in have no Icon in place yet, and a closed menu shows at most a few
-    separate rows, as they come off cooldown. The only open menu that small is a
-    dead player's, which lists Reinforce (Slot 1) alone, with its Code."""
+    separate rows, as they come off cooldown. With a teammate down, a closed menu
+    also keeps the Reinforce row (Slot 1) showing, with its Code."""
     run = longest = 0
     for slot in range(1, MAX_SLOTS + 1):
         run = run + 1 if slot in in_place else 0
         longest = max(longest, run)
-    return longest >= ICONS_FOR_OPEN_MENU or 1 in codes
+    return longest >= ICONS_FOR_OPEN_MENU
 
 
-def _icon_in_place(region: np.ndarray, slot: int, scale: float) -> bool:
-    """Whether all four edges of the Icon square of this Slot are sharp."""
-    top = round((ICON_TOP + (slot - 1) * SLOT_PITCH) * scale)
+def _icon_in_place(region: np.ndarray, slot: int, scale: float, pitch: float) -> bool:
+    """Whether all four edges of the Icon square of this Slot, on rows `pitch` apart, are sharp."""
+    top = round((ICON_TOP + (slot - 1) * pitch) * scale)
     left = round(ICON_LEFT * scale)
     size = round(ICON_SIZE * scale)
     near = max(1, round(scale))  # first pixel off the edge, either side
@@ -199,8 +310,13 @@ def _icon_in_place(region: np.ndarray, slot: int, scale: float) -> bool:
         return False
     img = region[:, :, :3].astype(np.int16)
 
-    def sharp(inside: np.ndarray, outside: np.ndarray) -> bool:
-        return (np.abs(inside - outside).sum(axis=-1) > ICON_EDGE_CONTRAST).mean() >= ICON_EDGE_SHARE
+    def sharpness(inside: np.ndarray, outside: np.ndarray) -> tuple[bool, bool]:
+        """Whether this edge is sharp along most of its length, and whether it is dotted."""
+        along = np.abs(inside - outside).sum(axis=-1) > ICON_EDGE_CONTRAST
+        share = along.mean()
+        dashes = int((along[1:] & ~along[:-1]).sum()) + int(along[0])
+        dotted = DOTTED_EDGE_SHARE[0] <= share <= DOTTED_EDGE_SHARE[1] and dashes >= DOTTED_EDGE_MIN_DASHES
+        return share >= ICON_EDGE_SHARE, dotted
 
     across = slice(left + inset, right - inset)
     down = slice(top + inset, bottom - inset)
@@ -210,14 +326,15 @@ def _icon_in_place(region: np.ndarray, slot: int, scale: float) -> bool:
         (img[down, left + near : left + near + band], img[down, left - near - band : left - near], 1),
         (img[down, right - near - band : right - near], img[down, right + near : right + near + band], 1),
     )
-    return all(sharp(a.mean(axis=e), b.mean(axis=e)) for a, b, e in edges)
+    looks = [sharpness(a.mean(axis=e), b.mean(axis=e)) for a, b, e in edges]
+    return all(sharp for sharp, _ in looks) or all(dotted for _, dotted in looks)
 
 
-def _cluttered(clutter: np.ndarray, slot: int, length: int, scale: float) -> bool:
+def _cluttered(clutter: np.ndarray, slot: int, length: int, scale: float, pitch: float) -> bool:
     """Whether clutter lies on the Slot's arrow line, from its first arrow to the
     position after `length` arrows. Clutter further right cannot hide part of the
     Code, which has no gaps; clutter left of it is Icons and key hints."""
-    top = FIRST_ARROW_TOP + (slot - 1) * SLOT_PITCH
+    top = FIRST_ARROW_TOP + (slot - 1) * pitch
     left = FIRST_ARROW_LEFT
     right = FIRST_ARROW_LEFT + length * ARROW_PITCH + ARROW_SIZE
     rows = slice(round(top * scale), round((top + ARROW_SIZE) * scale))

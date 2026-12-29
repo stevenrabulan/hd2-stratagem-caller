@@ -30,3 +30,8 @@ The first five are live grabs the tool saved after a failed Terminal Key read (`
 | `extraction_seven_entered.png` | Extraction terminal, Code ↑ ↓ → ← ← ↓ ↑ ←, seven entered |
 | `hellbomb_white_arrows_reticle_on_second.png` | Hellbomb arming Terminal (live grab, 2026-10-21), Code → ← ← ↑ ↓ ←, tilted about 30 degrees, the arrows near white (about 245) instead of light grey, a small reticle ring on the second arrow |
 | `hellbomb_white_arrows_square_on.png` | Hellbomb arming Terminal (live grab, 2026-10-20), Code ← → ↑ ↓ → ↓, square on, the arrows near white |
+| `oil_pump_steep_angle_a.png`, `_b.png` | Oil Pump Control System Terminal (live grabs, 2026-10-23 14:17:55 and :57), Code ← ← → → ↓ ← ←, seen from well off to one side: the nearest arrow about 2.8 times the area of the farthest |
+| `defense_network_glove_by_first_arrow_a.png`, `_b.png` | Defense Network Terminal (live grabs, 2026-10-23 15:00:24 and :25), Code → ↑ ↓ → ← ↓ ↑ → ↓ ↑ ↓ (11 arrows), steep angle (areas 5x apart), the glove beside the first arrow hides nothing |
+| `extraction_from_far_away.png` | Extraction Terminal (live grab, 2026-10-19), INITIATE EXTRACTION 1/2, Code ↑ ↑ ↓ → → ↑ ↑ ↓, the player well back: the arrows about 25 px across at 4K |
+| `hellbomb_from_far_away.png` | Hellbomb Terminal (live grab, 2026-10-22), Code → ↑ ↓ ↑ ↑ ↑, the player well back; a spark and a shield mark sit left of the row |
+| `extraction_timer_digits_no_code.png` | Extraction Terminal step 2/2 (live grab, 2026-10-23): a countdown, no Code. Bright digits in a row: must stay no Code |

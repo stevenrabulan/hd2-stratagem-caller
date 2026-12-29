@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from .arming import ArmingWindow, Kind, Outcome
 from .flash import is_red, red_slots, start_flash
 from .keycaps import TerminalKeyCap
-from .reader import Reading
+from .reader import SLOT_PITCH, Reading
 from .terminal_code import CodeReading, CodeStatus
 from .terminal_prompt import TerminalPrompt
 from .terminal_watch import TerminalWatch, code_waits
@@ -288,6 +288,13 @@ class KeyRouter:
             if slot in listed:
                 names.setdefault(slot, key.name)  # two keys for one Slot: the first shown
         return names
+
+    def slot_pitch(self) -> float:
+        """The spacing of the menu's rows (pixels at 4K) the Key Caps are placed on: the one
+        the watch found the listed Slots on, or the usual spacing with no watch."""
+        with self._lock:
+            window = self._window
+            return window.key_cap_pitch() if window is not None else SLOT_PITCH
 
     def red_key_caps(self) -> frozenset[int]:
         """The Slots whose Key Cap is in a red step of a flash now: their Trigger Key just
