@@ -312,10 +312,11 @@ class App:
             with self._send_lock:
                 self._tap_code(reading.remaining, until_paused=True)
 
-    def _check_call(self, code: str) -> None:
+    def _check_call(self, code: str, keys: str) -> None:
         """Read the menu once, CALL_CHECK_DELAY after a Call was typed. Still open means the game
         did not take the Code: log it and keep the region. A Call Key press since (a new Arming
-        Window) means the player opened the menu again, which proves nothing either way."""
+        Window) means the player opened the menu again, which proves nothing either way. `keys` is
+        how each direction was typed, for the log: the game now and then misses one."""
         time.sleep(CALL_CHECK_DELAY)
         if self.router.is_watching_menu():
             return
@@ -335,7 +336,7 @@ class App:
         path = path.with_name(path.stem + "-not-taken.png")
         self._log(
             f"Call {code} not taken: menu still open {CALL_CHECK_DELAY:.1f} s later, {where}; "
-            f"menu region saved to {path.name}"
+            f"menu region saved to {path.name}; keys held/gap ms: {keys}"
         )
         _save_region(path, region, self._log)
 
@@ -360,10 +361,10 @@ class App:
         elif self.router.paused:
             return
         elif outcome.kind is Kind.CALL:
-            self._type(outcome.code)
+            keys = self._type(outcome.code)
             if not self.router.paused:
                 # Off the send, so the player's keys are their own again meanwhile.
-                threading.Thread(target=self._check_call, args=(outcome.code,), daemon=True).start()
+                threading.Thread(target=self._check_call, args=(outcome.code, keys), daemon=True).start()
         elif outcome.hands_back and trigger is not None:
             self._hand_back(trigger)
 
@@ -375,26 +376,35 @@ class App:
         with self._send_lock:
             if press_call_key:
                 self._tap(self.call_key, gap=self.settings.direct_key_pause_ms)
-            self._tap_code(code)
+            keys = self._tap_code(code)
         self.router.close_window()
         if not self.router.paused:
-            threading.Thread(target=self._check_call, args=(code,), daemon=True).start()
+            threading.Thread(target=self._check_call, args=(code, keys), daemon=True).start()
 
-    def _type(self, code: str) -> None:
+    def _type(self, code: str) -> str:
         with self._send_lock:
-            self._tap_code(code, until_paused=True)
+            return self._tap_code(code, until_paused=True)
 
-    def _tap_code(self, code: str, until_paused: bool = False) -> None:
+    def _tap_code(self, code: str, until_paused: bool = False) -> str:
+        """Type the Code. Returns how each direction was typed, such as "D 45/38 R 52/61"."""
+        typed = []
         for direction in code:
             if until_paused and self.router.paused:
-                return
-            self._tap(self.direction_keys[direction])
+                break
+            typed.append(f"{direction} {self._tap(self.direction_keys[direction])}")
+        return " ".join(typed)
 
-    def _tap(self, key: Key, gap: tuple[int, int] | None = None) -> None:
-        winkeys.send(key, down=True)
+    def _tap(self, key: Key, gap: tuple[int, int] | None = None) -> str:
+        """Press and release `key`. Returns the milliseconds it was really held and the gap
+        after it, "held/gap", and says so if Windows refused either event."""
+        started = time.perf_counter()
+        pressed = winkeys.send(key, down=True)
         time.sleep(random.uniform(*self.settings.keystroke_ms) / 1000)
-        winkeys.send(key, down=False)
+        released_at = time.perf_counter()
+        released = winkeys.send(key, down=False)
         time.sleep(random.uniform(*(gap or self.settings.keystroke_ms)) / 1000)
+        refused = " (refused by Windows)" if pressed is False or released is False else ""
+        return f"{(released_at - started) * 1000:.0f}/{(time.perf_counter() - released_at) * 1000:.0f}{refused}"
 
     # --- mark ---
 

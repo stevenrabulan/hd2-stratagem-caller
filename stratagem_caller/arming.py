@@ -30,6 +30,9 @@ SETTLE_PERIOD = 0.3
 # A Slot that stays unreadable this long after the menu opened (or the key was
 # pressed, whichever is later) earns a beep.
 UNREADABLE_LIMIT = 0.75
+# A Slot showing its Code when that time runs out gets up to this much longer for a second
+# Reading to agree: it is clearing, or flickering behind something bright.
+CLEARING_EXTENSION = 0.5
 # A watch that has run this long since the last Call Key press is given up, so a
 # misdetected menu cannot keep the tool reading the screen for a whole session.
 SAFETY_LIMIT = 60.0
@@ -114,6 +117,10 @@ class ArmingWindow:
         self._closing_since: float | None = now if menu_was_open else None
         self._previous: Reading | None = None
         self._latest: Reading | None = None
+        # The Code each Slot last showed, kept while the Slot is unreadable: before the latest
+        # Reading, and with it. A Slot seen not callable, or a menu not open, forgets.
+        self._shown_before: dict[int, str] = {}
+        self._shown: dict[int, str] = {}
         self._seen_open = False  # confirmed open since the press (and not closing)
         # The Slots whose Icon was in place when the menu was last confirmed open.
         self._icon_slots: frozenset[int] = frozenset()
@@ -179,7 +186,8 @@ class ArmingWindow:
         outcome = self._resolve(self.slot, now)
         if outcome is None and self._open_since is not None and not self._in_doubt_or_closing():
             waited_from = max(self._pending_since, self._open_since)
-            if now - waited_from >= UNREADABLE_LIMIT:
+            limit = UNREADABLE_LIMIT + (CLEARING_EXTENSION if self.slot in reading.codes else 0)
+            if now - waited_from >= limit:
                 outcome = Outcome(Kind.BEEP)
         if outcome is not None:
             self.slot = None
@@ -194,6 +202,11 @@ class ArmingWindow:
         return MODEST_READING_INTERVAL
 
     def _note(self, reading: Reading, now: float) -> None:
+        self._shown_before = self._shown
+        self._shown = {}
+        if reading.menu_open:
+            hidden = {slot: code for slot, code in self._shown_before.items() if slot in reading.unreadable}
+            self._shown = hidden | reading.codes
         if reading.menu_open:
             self._not_open_readings = 0
             self._doubt_since = None
@@ -240,15 +253,18 @@ class ArmingWindow:
         )
 
     def _resolve(self, slot: int, now: float) -> Outcome | None:
-        """What the last two Readings settle for `slot`, if anything."""
+        """What the Readings so far settle for `slot`, if anything: a Code once two Readings
+        agree on it (the last two; or, once the menu has settled, the last two that could
+        read the Slot at all), or a beep once the last two both show it not callable."""
         # A closed menu can show Codes too (the Reinforce row with a teammate down, a flashed
         # row), and typed then they go nowhere: only an open menu's Codes are called.
         if not self._confirmed_open() or self._in_doubt_or_closing():
             return None
-        code = self._latest.codes.get(slot)
-        if code is not None and code == self._previous.codes.get(slot):
-            return Outcome(Kind.CALL, code)
         settled = self._open_since is not None and now - self._open_since >= SETTLE_PERIOD
+        code = self._latest.codes.get(slot)
+        agreed = (self._shown_before if settled else self._previous.codes).get(slot)
+        if code is not None and code == agreed:
+            return Outcome(Kind.CALL, code)
         if (
             settled
             and self._confirmed_open()
