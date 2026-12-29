@@ -19,6 +19,7 @@ import numpy as np
 
 from .heading import heading_box, pulse_opacity, render_heading
 from .keycaps import TerminalKeyCap, column_box, render_key_caps, render_terminal_key_cap, terminal_key_cap_box
+from .reader import SLOT_PITCH
 
 # Seconds between looks at what the Overlay should show. Drawing happens only on change.
 TICK = 1 / 30
@@ -41,6 +42,7 @@ class Overlay:
         make_window: Callable[[tuple[int, int, int, int]], Window],
         clock: Callable[[], float] = time.monotonic,
         terminal_key_cap: Callable[[], TerminalKeyCap | None] = lambda: None,
+        slot_pitch: Callable[[], float] = lambda: SLOT_PITCH,
     ):
         """`key_caps` says which Key Caps to show now (Slot -> key name; empty for none).
         The heading shows whenever there are Key Caps and not otherwise.
@@ -48,19 +50,21 @@ class Overlay:
         shown is ignored. `make_window` takes a window's box (left, top, width, height,
         relative to the monitor) and returns a window; it is called for the Key Cap
         column, then for the heading, then for the Terminal Key's Key Cap. `clock` times the
-        heading's pulse. `terminal_key_cap` says what that Key Cap shows now (None for none)."""
+        heading's pulse. `terminal_key_cap` says what that Key Cap shows now (None for none).
+        `slot_pitch` says how far apart the menu's rows are now (pixels at 4K)."""
         self._key_caps = key_caps
         self._red_key_caps = red_key_caps
         self._screen_height = screen_height
         self._make_window = make_window
         self._clock = clock
         self._terminal_key_cap = terminal_key_cap
+        self._slot_pitch = slot_pitch
         self._key_cap_window: Window | None = None
         self._heading_window: Window | None = None
         self._terminal_window: Window | None = None
         self._heading_image = render_heading(screen_height)  # drawn once, shown as often as needed
         # What the window shows now: Key Caps and which are red; empty when hidden.
-        self._drawn: tuple[dict[int, str], frozenset[int]] = ({}, frozenset())
+        self._drawn: tuple[dict[int, str], frozenset[int], float] = ({}, frozenset(), SLOT_PITCH)
         self._terminal_drawn: TerminalKeyCap | None = None  # what the Terminal Key Cap's window shows now
         self._heading_since: float | None = None  # when the heading appeared; None when hidden
         self._opacity: int | None = None  # what the heading's window is set to
@@ -79,11 +83,11 @@ class Overlay:
         self._tick_terminal_key_cap(self._terminal_key_cap())
 
     def _tick_key_caps(self, names: dict[int, str]) -> None:
-        wanted = (names, frozenset(self._red_key_caps()) & names.keys())
+        wanted = (names, frozenset(self._red_key_caps()) & names.keys(), self._slot_pitch() if names else SLOT_PITCH)
         if wanted == self._drawn:
             return
         if names:
-            self._key_cap_window.show(render_key_caps(names, self._screen_height, red=wanted[1]))
+            self._key_cap_window.show(render_key_caps(names, self._screen_height, red=wanted[1], slot_pitch=wanted[2]))
         else:
             self._key_cap_window.hide()
         self._drawn = wanted
@@ -148,6 +152,7 @@ def start_overlay(
     key_caps: Callable[[], dict[int, str]],
     red_key_caps: Callable[[], frozenset[int]],
     terminal_key_cap: Callable[[], TerminalKeyCap | None] = lambda: None,
+    slot_pitch: Callable[[], float] = lambda: SLOT_PITCH,
     monitor: dict,
     stop: threading.Event,
     on_failure: Callable[[Exception], None],
@@ -164,7 +169,9 @@ def start_overlay(
         left, top, width, height = box
         return window_class()(monitor["left"] + left, monitor["top"] + top, width, height)
 
-    overlay = Overlay(key_caps, red_key_caps, monitor["height"], make_window, terminal_key_cap=terminal_key_cap)
+    overlay = Overlay(
+        key_caps, red_key_caps, monitor["height"], make_window, terminal_key_cap=terminal_key_cap, slot_pitch=slot_pitch
+    )
 
     def run() -> None:
         try:

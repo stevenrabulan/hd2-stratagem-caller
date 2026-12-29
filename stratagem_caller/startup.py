@@ -75,7 +75,7 @@ def describe_startup(report: Reporter, settings: Settings, height: int, log_path
         warnings.append(f"only tested at {REFERENCE_HEIGHT}; Trigger Keys may not read the menu.")
         report.warning(warnings[-1], notify=False)
     report.line(f"  Call Key [{settings.call_key}] then {', '.join(settings.trigger_keys)} for Slots")
-    report.line(f"  Use Key [{settings.use_key}] at a Terminal, then Terminal Key [{settings.terminal_key}] (beeps for now: the Code is not read yet)")
+    report.line(f"  Use Key [{settings.use_key}] at a Terminal, then Terminal Key [{settings.terminal_key}] types the Code (the directions not yet entered)")
     for key, code in settings.direct_keys.items():
         report.line(f"  Direct Key [{key}] -> {code}")
     report.line(f"  [{settings.pause_key}] pause/resume, [{settings.mark_key}] mark something unexpected, Ctrl+C here to quit")

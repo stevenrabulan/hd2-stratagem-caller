@@ -13,8 +13,15 @@ row (left or right) or across it (up or down), and which way.
 
 The reader never returns a shortened Code. Anything it cannot account for (a gap in the row, a
 bright stub where a next arrow should be, an arrow that does not fit the glyph, entered and not
-entered arrows mixed in the wrong order) makes the Code unreadable. One case it cannot see: an
-end arrow hidden so completely that nothing of it shows.
+entered arrows mixed in the wrong order) makes the Code unreadable.
+
+The weapon's reticle sits at the centre of the area, over an arrow at most Terminals. Reticles differ
+by weapon, so none is recognised: a small zone at the centre is treated as unknown (see ZONE_RADIUS).
+
+A Terminal the player stands well back from shows arrows below the usual minimum size (see
+FAR_ARROW_AREA): those are looked for only when no row of usual-sized arrows is found.
+
+One case it cannot see: an end arrow hidden so completely that nothing of it shows.
 """
 
 from dataclasses import dataclass
@@ -30,9 +37,20 @@ from .reader import REFERENCE_HEIGHT
 # on the fixtures the arrows' centres are within 300 px of it. The area is centred on the screen.
 AREA_WIDTH = 1840
 AREA_HEIGHT = 1040
-# An arrow is about 60 to 95 px across and 1800 to 3300 px^2 on a 4K screen.
-ARROW_AREA = (1000, 4500)
+# An arrow is about 60 to 95 px across and 1800 to 3300 px^2 on a 4K screen square on. Seen from the
+# side, perspective makes the nearest arrows up to five times the area of the farthest (about 1100 to
+# 5600 px^2 on a Terminal viewed from well off to one side), so the band is wide: how alike the
+# arrows are is judged between neighbours (NEIGHBOUR_AREA), not against one size for the whole row.
+ARROW_AREA = (1000, 6500)
 ARROW_SIDE = (35, 130)
+# A Terminal the player stands well back from shows arrows about 400 px^2 and 25 px across at 4K.
+# Those limits are loose enough to let in the scraps of any busy picture, so they are used only when
+# the ones above find no row at all.
+FAR_ARROW_AREA = (250, ARROW_AREA[1])
+FAR_ARROW_SIDE = (16, ARROW_SIDE[1])
+# Small marks (squares, dots) overlap the glyph as well as 0.79 once whitened; small arrows measure
+# 0.87 to 0.91. Seen from afar every arrow must match this well (MATCH_MIN, further down, is for the rest).
+FAR_MATCH_MIN = 0.83
 # Fewest arrows in a Code (a row shorter than this is something else on screen).
 MIN_ARROWS = 3
 
@@ -50,15 +68,42 @@ ENTERED_BLUE_BELOW = 40  # blue is at least this far under red and green in yell
 # Lines and rings thinner than this many pixels are not part of an arrow.
 THIN_FEATURE = 9
 
+# The weapon's reticle sits at the centre of the area (the player aims at the Terminal), and what it
+# looks like depends on the weapon: rings, dots, crosshairs, chevrons, in any colour. So the reader
+# does not try to recognise it. Inside this radius of the centre it treats the picture as unknown:
+# gaps in an arrow are joined up, the arrow's shape is fitted without looking there, and no
+# bright thing there counts as a hidden arrow.
+ZONE_RADIUS = 28
+# A gap in an arrow narrower than this is joined across the zone. The narrow try is safe, the wide
+# one (a dot as big as 32 px) can also join a neighbouring arrow when the reticle is near an arrow's
+# edge, so it is only tried when the narrow one reads nothing.
+ZONE_BRIDGES = (25, 45)
+
 # The arrows lie on one line, at about even gaps.
 ROW_OFF_LINE = 0.45  # of an arrow's width: how far its centre may lie off the line
-AREA_SPREAD = (0.6, 1.6)  # of the median arrow area
-GAP_SPREAD = (0.7, 1.4)  # of the median gap between neighbouring arrows
+# Arrows grow or shrink steadily along the row (perspective). Next to each other they differ by at
+# most this factor (measured: 1.05 to 1.3 on the fixtures, steep angles included), however much the
+# two ends of the row differ.
+NEIGHBOUR_AREA = (0.6, 1.67)  # of the area of the arrow next to it
+# Along the row the arrows' log areas lie on a line (measured: every arrow within 1.03 of it, 1.09
+# where a reticle crosses one; one with a piece hidden by an arm 1.17). A row is read only if every
+# arrow is within this factor of the line.
+PROGRESSION_OFF = 1.13
+# Small arrows only: further apart than this many of the row's smallest gaps, they are not one row.
+RUN_BREAK = 5
+NEIGHBOUR_REACH = 2.5  # of an arrow's side: how far away its neighbour's centre may lie
+# The gaps between arrows grow or shrink steadily too, so each is judged against the one next to it
+# (measured 1.0 to 1.15 on the fixtures; a hidden arrow in between makes it 2).
+GAP_NEIGHBOUR = (0.7, 1.4)
 MAX_TILT_DEGREES = 60  # the row's slope from horizontal
-# A bright stub this near (in gaps) to where the next arrow would be, at either end, is an arrow
+# A bright stub this near (in steps) to where the next arrow would be, at either end, is an arrow
 # that something is in the way of.
-STUB_NEAR = 0.8
+STUB_NEAR = 0.6  # (0.8 would reach a light glowing beside the last arrow on the extraction fixture)
+BETWEEN_NEAR = 0.8  # the same between arrows, across the row, in median steps
 STUB_MIN_AREA = 0.05  # of the median arrow area, at the ends
+# A hidden arrow's visible part still lies along the row; a fingertip beside it does not. How far
+# off the line (in arrow widths) a stub may lie and still count as part of an arrow.
+STUB_ACROSS = 0.75
 BETWEEN_MIN_AREA = 0.15  # the same between arrows, where the reticle leaves scraps
 
 # How well an arrow must match the glyph (overlap over union, ignoring pink and white pixels).
@@ -220,6 +265,30 @@ def _masks(region: np.ndarray, scale: float) -> tuple[np.ndarray, np.ndarray, np
     return coloured, body, yellow, ignore
 
 
+def _join_across_zone(body: np.ndarray, ignore: np.ndarray, scale: float, bridge: int):
+    """`body` with the gaps narrower than `bridge` (at 4K) joined inside the centre zone, where the
+    reticle cuts an arrow into pieces; `ignore` extended over the zone's pixels that are still not
+    arrow."""
+    height, width = body.shape
+    radius = max(1, round(ZONE_RADIUS * scale))
+    size = max(3, round(bridge * scale)) | 1
+    zone = np.zeros(body.shape, np.uint8)
+    cv2.circle(zone, (width // 2, height // 2), radius, 1, -1)
+    zone = zone.astype(bool)
+    # Closing the whole image is wasted work: only the zone and what is within reach of it matters.
+    reach = radius + size
+    top, bottom = max(height // 2 - reach, 0), min(height // 2 + reach + 1, height)
+    left, right = max(width // 2 - reach, 0), min(width // 2 + reach + 1, width)
+    joined = body.copy()
+    closed = cv2.morphologyEx(
+        body[top:bottom, left:right].astype(np.uint8),
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)),
+    ).astype(bool)
+    joined[top:bottom, left:right] |= closed & zone[top:bottom, left:right]
+    return joined, ignore | (zone & ~joined)
+
+
 def _components(mask: np.ndarray, yellow: np.ndarray, ignore: np.ndarray) -> list[_Blob]:
     count, labels, stats, centres = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
     blobs = []
@@ -231,11 +300,51 @@ def _components(mask: np.ndarray, yellow: np.ndarray, ignore: np.ndarray) -> lis
         blobs.append(
             _Blob(
                 width=width, height=height, area=area, centre=centres[label],
-                origin=(left, top), mask=mine, ignore=ignore[top:bottom, left:right] & ~mine,
+                origin=(left, top), mask=mine, ignore=ignore[top:bottom, left:right],
                 entered=float(yellow[top:bottom, left:right][mine].mean()) > 0.5,
             )
         )
     return blobs
+
+
+def _with_a_like_neighbour(candidates: list[_Blob]) -> list[_Blob]:
+    """The candidates with another one close by whose area is within NEIGHBOUR_AREA of theirs. A scrap
+    or a smudge has no such partner; an arrow has its neighbour in the row, whatever the angle."""
+    kept = []
+    for blob in candidates:
+        reach = NEIGHBOUR_REACH * max(blob.width, blob.height)
+        if any(
+            other is not blob
+            and np.hypot(*(other.centre - blob.centre)) <= reach
+            and NEIGHBOUR_AREA[0] <= other.area / blob.area <= NEIGHBOUR_AREA[1]
+            for other in candidates
+        ):
+            kept.append(blob)
+    return kept
+
+
+def _breaks_the_progression(row: list[_Blob], shape: tuple[int, int], scale: float) -> int | None:
+    """The number of the first arrow (counting from 1, along the row) whose size is off the steady
+    growth the rest follow, or None. Perspective scales the arrows by a steady factor from one end of
+    the row to the other, so their log areas lie on a line; an arrow with a piece hidden (an arm, a
+    hand) falls off it. An arrow touching the centre zone is left out: whatever the reticle adds or
+    hides there, its area is not to be trusted."""
+    height, width = shape
+    radius = max(1, round(ZONE_RADIUS * scale))
+    judged = []
+    for number, blob in enumerate(row, 1):
+        top, left = blob.origin[1], blob.origin[0]
+        rows, cols = np.nonzero(blob.mask)
+        near = np.hypot(cols + left - width // 2, rows + top - height // 2).min()
+        if near > radius:
+            judged.append(number - 1)
+    if len(judged) < MIN_ARROWS:
+        return None
+    index = np.array(judged)
+    logs = np.log([row[i].area for i in judged])
+    off = np.abs(logs - np.polyval(np.polyfit(index, logs, 1), index))
+    bad = np.flatnonzero(off > np.log(PROGRESSION_OFF))
+    return int(index[bad[0]]) + 1 if len(bad) else None
 
 
 def _row_of_arrows(candidates: list[_Blob]) -> list[_Blob]:
@@ -261,6 +370,28 @@ def _row_of_arrows(candidates: list[_Blob]) -> list[_Blob]:
     return [candidates[k] for k in best] if len(best) >= MIN_ARROWS else []
 
 
+def _one_run(row: list[_Blob]) -> list[_Blob]:
+    """The arrows of `row` that sit together: a small bright thing far down the same line (a spark, a
+    mark on the HUD) is not part of the Code. The row is split wherever the gap is more than RUN_BREAK
+    times its smallest gap; the longest run is kept (the biggest total area on a tie). Used only for
+    small arrows, where such things are as big as the arrows themselves."""
+    if len(row) < MIN_ARROWS:
+        return row
+    centres = np.array([b.centre for b in row])
+    line = np.linalg.svd(centres - centres.mean(axis=0))[2][0]
+    ordered = sorted(row, key=lambda b: float(b.centre @ line))
+    along = np.array([b.centre @ line for b in ordered])
+    gaps = np.diff(along)
+    runs, run = [], [ordered[0]]
+    for gap, blob in zip(gaps, ordered[1:]):
+        if gap > RUN_BREAK * gaps.min():
+            runs.append(run)
+            run = []
+        run.append(blob)
+    runs.append(run)
+    return max(runs, key=lambda r: (len(r), sum(b.area for b in r)))
+
+
 def read_terminal_code(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> CodeReading:
     """Read the Code on the Terminal in `region` (BGR, the area code_area gives)."""
     if region.ndim != 3 or region.shape[2] < 3:
@@ -275,18 +406,51 @@ def read_terminal_code(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT
         screen_height = WORKING_HEIGHT
     scale = screen_height / REFERENCE_HEIGHT
     coloured, body, yellow, ignore = _masks(region[:, :, :3], scale)
-    arrows = _components(body, yellow, ignore)
-    candidates = [
+    best, tried = None, None
+    for bridge in ZONE_BRIDGES:
+        joined, looked_past = _join_across_zone(body, ignore, scale, bridge)
+        if tried is not None and np.array_equal(joined, tried):
+            continue  # the wider join changed nothing: reading again would say the same
+        tried = joined
+        reading = _read_row(coloured, joined, yellow, looked_past, scale)
+        if reading.status is CodeStatus.READ:
+            return reading
+        if best is None or (best.status is CodeStatus.NONE and reading.status is CodeStatus.UNREADABLE):
+            best = reading
+    return best
+
+
+def _candidates(arrows: list[_Blob], areas: tuple[int, int], sides: tuple[int, int], scale: float) -> list[_Blob]:
+    return [
         b
         for b in arrows
-        if ARROW_AREA[0] * scale**2 <= b.area <= ARROW_AREA[1] * scale**2
-        and ARROW_SIDE[0] * scale <= b.width <= ARROW_SIDE[1] * scale
-        and ARROW_SIDE[0] * scale <= b.height <= ARROW_SIDE[1] * scale
+        if areas[0] * scale**2 <= b.area <= areas[1] * scale**2
+        and sides[0] * scale <= b.width <= sides[1] * scale
+        and sides[0] * scale <= b.height <= sides[1] * scale
     ]
-    if candidates:
-        typical = float(np.median([c.area for c in candidates]))
-        candidates = [c for c in candidates if AREA_SPREAD[0] * typical <= c.area <= AREA_SPREAD[1] * typical]
-    row = _row_of_arrows(candidates)
+
+
+def _find_row(arrows: list[_Blob], scale: float) -> tuple[list[_Blob], dict[int, _Fit]]:
+    """The row of arrows among `arrows`, or empty, and the glyph fits worked out on the way (by id).
+    Arrows of the usual size are tried first; only if they make no row is a Code seen from afar looked
+    for, since small bright things are far more common than that."""
+    row = _row_of_arrows(_with_a_like_neighbour(_candidates(arrows, ARROW_AREA, ARROW_SIDE, scale)))
+    if row:
+        return row, {}
+    candidates = _candidates(arrows, FAR_ARROW_AREA, FAR_ARROW_SIDE, scale)
+    row = _one_run(_row_of_arrows(_with_a_like_neighbour(candidates)))
+    # Small bright things in a row (the digits of a timer, a line of text) are far more common than
+    # a Code seen from afar: here every one must look like an arrow.
+    fits = {id(b): _fit_arrow(b.mask, b.ignore) for b in row}
+    if len(row) < MIN_ARROWS or any(fit.score < FAR_MATCH_MIN for fit in fits.values()):
+        return [], {}
+    return row, fits
+
+
+def _read_row(coloured, body, yellow, ignore, scale: float) -> CodeReading:
+    """Read the Code from the masks of one look, with gaps at the centre joined as `body` has them."""
+    arrows = _components(body, yellow, ignore)
+    row, fits = _find_row(arrows, scale)
     if not row:
         return CodeReading(CodeStatus.NONE, why="no row of arrows")
 
@@ -298,18 +462,20 @@ def read_terminal_code(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT
     if abs(tilt) > MAX_TILT_DEGREES:
         return CodeReading(CodeStatus.UNREADABLE, why=f"the row of arrows lies {tilt:.0f} degrees from horizontal")
     row = sorted(row, key=lambda b: float(b.centre @ line))
+    broken = _breaks_the_progression(row, coloured.shape, scale)
+    if broken is not None:
+        return CodeReading(CodeStatus.UNREADABLE, why=f"arrow {broken} is out of step in size, it may be partly hidden")
     steps = np.diff(np.array([b.centre @ line for b in row]))
-    gap = float(np.median(steps))
-    if not all(GAP_SPREAD[0] * gap <= s <= GAP_SPREAD[1] * gap for s in steps):
+    if not all(GAP_NEIGHBOUR[0] <= after / before <= GAP_NEIGHBOUR[1] for before, after in zip(steps, steps[1:])):
         return CodeReading(CodeStatus.UNREADABLE, why="the arrows are unevenly spaced, one may be hidden")
 
-    blocked = _what_hides_an_arrow(row, line, gap, coloured, body, yellow, ignore)
+    blocked = _what_hides_an_arrow(row, line, steps, coloured, body, yellow, ignore)
     if blocked is not None:
         return CodeReading(CodeStatus.UNREADABLE, why=blocked)
 
     letters = []
     for number, blob in enumerate(row, 1):
-        fit = _fit_arrow(blob.mask, blob.ignore)
+        fit = fits.get(id(blob)) or _fit_arrow(blob.mask, blob.ignore)
         if fit.score < MATCH_MIN:
             return CodeReading(CodeStatus.UNREADABLE, why=f"arrow {number} does not look like an arrow ({fit.score:.2f})")
         letter = _direction(fit, line)
@@ -325,7 +491,7 @@ def read_terminal_code(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT
 
 
 def _what_hides_an_arrow(
-    row: list[_Blob], line: np.ndarray, gap: float, coloured, body, yellow, ignore
+    row: list[_Blob], line: np.ndarray, steps: np.ndarray, coloured, body, yellow, ignore
 ) -> str | None:
     """Why the Code may be longer than the row, or have an arrow missing from it, or None. A bright
     stub where the next arrow would be, at either end, is an arrow something is in the way of; so is
@@ -344,17 +510,24 @@ def _what_hides_an_arrow(
     at_the_ends = [b for b in _components(coloured & ~taken, yellow, ignore) if b.area >= STUB_MIN_AREA * typical]
     between = [b for b in _components(body & ~taken, yellow, ignore) if b.area >= BETWEEN_MIN_AREA * typical]
 
-    for end, direction, where in ((row[0], -1, "before the first arrow"), (row[-1], 1, "after the last arrow")):
+    normal = np.array([-line[1], line[0]])
+    middle = float(np.median(steps))
+    # Where a hidden arrow would be: one step on from the end arrow, the step the row ends with.
+    ends = ((row[0], -1, steps[0], "before the first arrow"), (row[-1], 1, steps[-1], "after the last arrow"))
+    for end, direction, gap, where in ends:
         expected = end.centre + direction * gap * line
         if not (side / 2 <= expected[0] <= width - side / 2 and side / 2 <= expected[1] <= height - side / 2):
             return "the Code runs to the edge of the area looked at"
-        if any(np.hypot(*(stub.centre - expected)) <= STUB_NEAR * gap for stub in at_the_ends):
+        if any(
+            np.hypot(*(stub.centre - expected)) <= STUB_NEAR * gap
+            and abs((stub.centre - expected) @ normal) <= STUB_ACROSS * side
+            for stub in at_the_ends
+        ):
             return f"something bright {where}, an arrow may be hidden"
     first, last = row[0].centre, row[-1].centre
-    normal = np.array([-line[1], line[0]])
     for stub in between:
         along, across = (stub.centre - first) @ line, (stub.centre - first) @ normal
-        if 0 <= along <= (last - first) @ line and abs(across) <= STUB_NEAR * gap:
+        if 0 <= along <= (last - first) @ line and abs(across) <= BETWEEN_NEAR * middle:
             return "something bright between the arrows, an arrow may be hidden"
     return None
 

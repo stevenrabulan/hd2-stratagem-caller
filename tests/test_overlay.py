@@ -40,6 +40,7 @@ class Screen:
         self.names = {}
         self.red = frozenset()
         self.terminal = None
+        self.pitch = 104.4
         self.now = 100.0
         self.windows = []
         self.overlay = Overlay(
@@ -49,6 +50,7 @@ class Screen:
             self._make_window,
             clock=lambda: self.now,
             terminal_key_cap=lambda: self.terminal,
+            slot_pitch=lambda: self.pitch,
         )
         self.height = height
 
@@ -511,3 +513,17 @@ def test_overlay_that_is_on_wires_the_terminal_key_cap_through():
     stop.set()
     thread.join(2)
     assert [kind for kind, _ in windows.windows[2].events] == ["show", "close"]
+
+
+def test_key_caps_are_redrawn_when_the_rows_move_closer_together():
+    screen = Screen()
+    screen.overlay.open()
+    screen.tick(names={8: "8"})
+    shown = len(screen.window.events)
+    first = screen.window.events[-1][1]
+    screen.pitch = 98.3
+    screen.tick()
+    assert len(screen.window.events) == shown + 1
+    second = screen.window.events[-1][1]
+    rows = lambda frame: np.flatnonzero(frame[:, :, 3].any(axis=1)).min()
+    assert rows(first) - rows(second) == pytest.approx(7 * (104.4 - 98.3), abs=2)

@@ -1,8 +1,10 @@
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
+from stratagem_caller import reader
 from stratagem_caller.reader import read_menu
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "menu"
@@ -39,6 +41,18 @@ CASES = {
     # Brightness varies along a row: some arrows pass as pure white, the rest only as cream.
     "mixed_white_and_cream_arrows_warp_pack": {2: RESUPPLY, 3: "RDURD", 4: "URR", 6: "DLRDLR"},
     "mixed_white_and_cream_arrows_orbital_laser": {3: "RDURD", 6: "DDULR"},
+    # Some planets draw every callable arrow grey, below both the white and cream looks. Read
+    # only because no row in the menu is white or cream.
+    "grey_arrows_incinerator_frv": {3: "LDRLDUU", 5: "DRDLUR", 6: PATRIOT_EXOSUIT, 7: WARP_PACK, 8: "RDURD"},
+    "grey_arrows_gas_mortar_sentry": {
+        2: RESUPPLY,
+        3: "LDRLDUU",
+        4: PATRIOT_EXOSUIT,
+        5: WARP_PACK,
+        6: "DLULD",
+        7: "DURDL",
+    },
+    "grey_arrows_napalm_orbital_laser": {4: "RUUD", 8: "RDURD"},
 }
 
 
@@ -65,6 +79,13 @@ def test_partly_entered_code_reads_in_full():
     assert read_menu(region).codes == {4: "RDURD"}
 
 
+def test_rows_dimmed_after_a_typed_direction_stay_refused_beside_bright_ones():
+    # Dimmed rows are as grey as tonight's callable ones, so brightness alone cannot refuse them.
+    # The grey look runs only when no row is white or cream, which is not the case here.
+    codes = read_menu(cv2.imread(str(FIXTURES / "one_direction_entered.png"))).codes
+    assert list(codes) == [4]
+
+
 def test_icon_is_returned_for_each_slot_whose_icon_is_in_place():
     region = cv2.imread(str(FIXTURES / "some_on_cooldown.png"))
     reading = read_menu(region)
@@ -77,10 +98,13 @@ def test_icon_is_returned_for_each_slot_whose_icon_is_in_place():
     "name, slots",
     [
         ("open_menu_nothing_callable", range(1, 8)),
-        ("open_menu_only_reinforce", [1]),
+        ("reinforce_row_alone", [1]),
         ("mission_stratagem_inserted", range(1, 9)),
         ("ping_over_last_arrow", range(1, 7)),
         ("menu_closed_bright_sky", []),
+        # Incinerator FRV (Slot 3) draws a dotted border: half of each edge is sharp, in dashes.
+        ("grey_arrows_incinerator_frv", range(1, 9)),
+        ("grey_arrows_gas_mortar_sentry", range(1, 8)),
     ],
 )
 def test_reading_reports_every_slot_with_an_icon_in_place_callable_or_not(name, slots):
@@ -152,6 +176,16 @@ def test_ping_over_the_last_arrow_makes_the_slot_unreadable():
     assert reading.codes == {3: "RRDLRD", 4: WARP_PACK, 5: "LDRURLU", 6: "DURDL"}
 
 
+def test_marker_over_the_arrows_of_a_see_through_row_makes_the_slot_unreadable():
+    # A white eye marker covers Resupply's last arrow (Slot 2). Its other arrows pass only as
+    # cream, so the white look sees nothing on the row; the cream look sees the marker and
+    # the Slot must wait for a clear view, not count as "cannot be called".
+    reading = _read("marker_over_slot_arrows_resupply")
+    assert 2 not in reading.codes
+    assert reading.unreadable == {2}
+    assert reading.codes == {3: "RDUULDD", 5: "LDRURLU", 6: WARP_PACK, 7: "DLDUL"}
+
+
 def test_lone_arrow_while_sliding_in_gives_no_code():
     reading = _read("lone_arrow_while_sliding_in")
     assert reading.codes == {}
@@ -200,14 +234,70 @@ def test_menu_still_sliding_in_does_not_report_open_yet():
     assert not _read("lone_arrow_while_sliding_in").menu_open
 
 
-def test_a_row_showing_without_the_menu_open_is_not_an_open_menu():
-    # The game briefly shows a single row (here Resupply coming off cooldown)
-    # beside the collapsed header while the menu is closed.
-    assert not _read("closed_menu_one_row_showing").menu_open
+@pytest.mark.parametrize(
+    "name",
+    [
+        # Resupply coming off cooldown, beside the collapsed header.
+        "closed_menu_one_row_showing",
+        "reinforce_row_alone",
+        # Hellbomb flashes further down beside the Reinforce row.
+        "closed_menu_reinforce_and_flashed_row",
+        # Orbital Laser comes off cooldown beside the Reinforce row.
+        "closed_menu_reinforce_and_row_off_cooldown",
+        # A 380mm Barrage "Inbound" beside the Reinforce row.
+        "closed_menu_reinforce_and_inbound_row",
+        # Three "Inbound" rows stacked under the Reinforce row, on tight spacing. Read at
+        # tight spacing it lines up 4 Icons, so the usual spacing must stay the fallback
+        # when there are no arrows below Slot 1 to fit.
+        "closed_menu_tight_rows_reinforce_and_inbound_rows",
+    ],
+)
+def test_rows_showing_without_the_menu_open_are_not_an_open_menu(name):
+    # The game briefly shows single rows beside the collapsed header while the menu is
+    # closed, and with a teammate down it keeps the Reinforce row, with its Code, showing.
+    # A dead player cannot call anything, so a menu showing while dead is not a case to read.
+    assert not _read(name).menu_open
 
 
-def test_menu_with_only_reinforce_available_is_open():
-    # A dead player's menu lists only Reinforce, with its Code.
-    reading = _read("open_menu_only_reinforce")
+# Since 2026-12-08 the game sometimes draws the menu's rows closer together than the 104.4 px
+# (at 4K) the older captures show, and not always by the same amount. Slot 1 stays where it
+# was; every Slot below drifts further from where a fixed spacing expects it.
+TIGHT_ROWS = {
+    # Rows 98.3 px apart. A fixed spacing read only Slots 1 and 2.
+    "tight_rows_eight_slots": (
+        {1: "UDRLU", 2: RESUPPLY, 3: "RDUULDD", 4: "DDLUU", 5: "DDLUR", 6: "RDURD", 7: WARP_PACK, 8: "DURRL"},
+        98.3,
+    ),
+    # Rows 96.5 px apart; Slots 2 and 6 are on cooldown.
+    "tighter_rows_with_cooldowns": ({1: "UDRLU", 3: "UULUR", 4: "RDURD", 5: "URR", 7: "DDULR"}, 96.5),
+}
+
+
+@pytest.mark.parametrize("name", TIGHT_ROWS)
+def test_rows_closer_together_than_usual_are_all_read(name):
+    codes, _ = TIGHT_ROWS[name]
+    reading = _read(name)
+    assert reading.codes == codes
+    assert reading.unreadable == set()
+
+
+@pytest.mark.parametrize("name", TIGHT_ROWS)
+def test_reading_reports_the_spacing_of_the_rows_it_read(name):
+    _, pitch = TIGHT_ROWS[name]
+    assert _read(name).slot_pitch == pytest.approx(pitch, abs=0.6)
+
+
+def test_icons_are_found_on_rows_closer_together_than_usual():
+    reading = _read("tighter_rows_with_cooldowns")
     assert reading.menu_open
-    assert reading.codes == {1: "UDRLU"}
+    assert {1, 3, 4, 5, 6, 7} <= set(reading.icons)
+
+
+@pytest.mark.parametrize("name", ["some_on_cooldown", "mission_stratagem_inserted", "seven_arrow_code_at_slot_3"])
+def test_usual_rows_keep_the_usual_spacing(name):
+    assert _read(name).slot_pitch == reader.SLOT_PITCH
+
+
+def test_a_menu_with_no_arrows_below_slot_1_keeps_the_usual_spacing():
+    assert _read("reinforce_row_alone").slot_pitch == reader.SLOT_PITCH
+    assert read_menu(np.zeros((1500, 800, 3), np.uint8)).slot_pitch == reader.SLOT_PITCH

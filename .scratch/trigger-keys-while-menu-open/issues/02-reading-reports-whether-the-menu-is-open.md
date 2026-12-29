@@ -42,3 +42,5 @@ Not checked frame by frame: the 100 ms and 250 ms frames with no Codes (only the
 All 108 tests pass, including every existing reader test.
 
 **Resolved 2026-10-13.** Merged into `trigger-keys-while-menu-open` as 337c29e. Code review fixes that touch this ticket are in d003bd4; see "Code review fixes" in the spec. Not yet confirmed in-game.
+
+**Superseded (2026-12-11):** "or when Slot 1 has a Code" no longer makes a menu open. The Reinforce row shows in a closed menu with a teammate down, and a dead player's menu is not a case to read. `open_menu_only_reinforce` is now `reinforce_row_alone`. See `.scratch/tight-rows-2026-12-10/issues/02-reinforce-row-alone-is-not-an-open-menu.md`.

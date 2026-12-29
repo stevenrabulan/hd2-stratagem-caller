@@ -1,7 +1,7 @@
 import numpy as np
 
 from stratagem_caller.arming import SAFETY_LIMIT, ArmingWindow, Outcome, Press
-from stratagem_caller.reader import Reading
+from stratagem_caller.reader import SLOT_PITCH, Reading
 
 CODES = {1: "DDUR", 2: "DLRDLR", 4: "UUDD"}
 OPEN = Reading(codes=CODES, menu_open=True)
@@ -133,6 +133,29 @@ def test_menu_still_opening_holds_the_key_and_waits_for_the_menu():
         assert s.see(CLOSED, t) is None  # slow to open: 500 ms
     assert s.see(OPEN, 0.55) is None
     assert s.see(OPEN, 0.6) == Outcome("call", "DLRDLR")
+
+
+def test_code_showing_in_a_closed_menu_is_never_called():
+    # With a teammate down the closed menu keeps the Reinforce row and its Code showing, and
+    # a row flashed further down can read as a Code too. Typed then, the game ignores it.
+    reinforce_row = Reading(codes={1: "UDRLU", 4: "DULDURDU"})
+    s = Script()
+    assert s.see(reinforce_row, 0.1, 0.15) is None
+    assert s.window.press(1, now=0.16) == Press(True, None)
+    assert s.see(reinforce_row, 0.2, 0.25) is None
+    # Held until the menu is open, then called from the open menu's Readings.
+    assert s.see(OPEN, 0.3) is None
+    assert s.see(OPEN, 0.35) == Outcome("call", "DDUR")
+
+
+def test_flashed_row_in_a_closed_menu_is_never_called():
+    flashed = Reading(codes={1: "UDRLU", 4: "DULDURDU"})
+    s = Script()
+    assert s.see(flashed, 0.1, 0.15) is None
+    assert s.window.press(4, now=0.16) == Press(True, None)
+    assert s.see(flashed, 0.2, 0.25) is None
+    assert s.see(OPEN, 0.3) is None
+    assert s.see(OPEN, 0.35) == Outcome("call", "UUDD")
 
 
 def test_key_is_handed_back_when_no_menu_ever_appears():
@@ -576,3 +599,12 @@ def test_key_caps_hide_when_the_call_key_is_pressed_while_the_menu_is_in_doubt()
     assert s.window.key_cap_slots() == {1, 2, 3, 4}
     s.window.restart(0.5)
     assert s.window.key_cap_slots() == frozenset()
+
+
+def test_key_caps_use_the_row_spacing_of_the_reading_that_listed_their_slots():
+    s = Script()
+    assert s.window.key_cap_pitch() == SLOT_PITCH
+    tight = Reading(codes={1: "UDRLU"}, icons={s_: ICON for s_ in (1, 2, 3, 4)}, menu_open=True, slot_pitch=98.3)
+    s.see(tight, 0.25, 0.3)
+    assert s.window.key_cap_slots() == {1, 2, 3, 4}
+    assert s.window.key_cap_pitch() == 98.3

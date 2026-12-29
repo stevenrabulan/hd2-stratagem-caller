@@ -335,3 +335,13 @@ def test_the_terminal_key_cap_painted_on_a_terminal_does_not_change_its_readings
         painted = paint(screen, render_terminal_key_cap(TerminalKeyCap("1", red), 2160), left, top)
         assert not np.array_equal(painted, screen)
         assert reading_of(painted) == before
+
+
+def test_key_caps_follow_rows_closer_together_than_usual():
+    # Slot 8 on rows 98.3 px apart sits about 43 px higher than on the usual 104.4 px spacing.
+    pitch = 98.3
+    frame = render_key_caps({8: "8"}, 2160, slot_pitch=pitch)
+    rows = np.flatnonzero(frame[:, :, 3].any(axis=1))
+    middle = reader.ICON_TOP + reader.ICON_SIZE / 2 + 7 * pitch
+    assert rows.min() < middle < rows.max()
+    assert abs((rows.min() + rows.max()) / 2 - middle) < 10
