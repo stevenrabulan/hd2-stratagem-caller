@@ -67,7 +67,8 @@ class Key:
         return event.scan_code == self.scan_code and not event.is_keypad
 
 
-def send(key: Key, down: bool) -> None:
+def send(key: Key, down: bool) -> bool:
+    """Press or release `key`. False if Windows refused it (another program blocked the input)."""
     # Scan codes, not virtual keys: games read the hardware-level code.
     flags = KEYEVENTF_SCANCODE
     if key.extended:
@@ -75,7 +76,7 @@ def send(key: Key, down: bool) -> None:
     if not down:
         flags |= KEYEVENTF_KEYUP
     event = _INPUT(INPUT_KEYBOARD, _INPUTUNION(ki=_KEYBDINPUT(0, key.scan_code, flags, 0, 0)))
-    user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_INPUT))
+    return user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_INPUT)) == 1
 
 
 def foreground_title() -> str:

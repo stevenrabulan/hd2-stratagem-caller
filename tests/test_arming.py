@@ -120,6 +120,52 @@ def test_unreadable_slot_beeps_if_it_stays_unreadable():
     assert t < 2.0  # a short limit
 
 
+def test_flickering_slot_is_called_once_two_clear_readings_agree():
+    # Something bright keeps crossing the arrows: clear on every other Reading only.
+    s = Script()
+    s.see(unreadable(2), 0.25, 0.3)
+    s.window.press(2, now=0.4)
+    assert s.see(OPEN, 0.65) is None
+    assert s.see(unreadable(2), 0.7) is None
+    assert s.see(OPEN, 0.75) == Outcome("call", "DLRDLR")
+
+
+def test_flickering_slot_whose_clear_readings_disagree_is_not_called():
+    s = Script()
+    s.see(unreadable(2), 0.25, 0.3)
+    s.window.press(2, now=0.4)
+    assert s.see(Reading(codes={2: "DLR"}, menu_open=True), 0.45) is None
+    assert s.see(unreadable(2), 0.5) is None
+    assert s.see(OPEN, 0.55) is None
+
+
+def test_a_clear_reading_from_before_the_slot_stopped_being_callable_does_not_count():
+    s = Script().open_for_a_while()
+    gone = Reading(codes={1: "DDUR"}, menu_open=True)
+    s.see(gone, 0.7, 0.9)
+    s.see(unreadable(2), 1.1)
+    s.window.press(2, now=1.2)
+    assert s.see(OPEN, 1.25) is None
+
+
+def test_a_slot_that_clears_just_as_its_time_runs_out_is_called_not_beeped():
+    # Seen in a mission: the Reading that beeped showed the Code.
+    s = Script()
+    s.see(unreadable(2), 0.25, 0.3)
+    s.window.press(2, now=0.4)
+    s.see(unreadable(2), 0.6, 0.8, 1.0, 1.1)
+    assert s.see(OPEN, 1.2) is None
+    assert s.see(OPEN, 1.35) == Outcome("call", "DLRDLR")
+
+
+def test_a_slot_that_only_flashes_its_code_as_its_time_runs_out_beeps_on_the_next_reading():
+    s = Script()
+    s.see(unreadable(2), 0.25, 0.3)
+    s.window.press(2, now=0.4)
+    assert s.see(OPEN, 1.2) is None
+    assert s.see(unreadable(2), 1.35) == Outcome("beep")
+
+
 def test_slot_that_is_not_callable_for_one_reading_only_is_not_a_beep():
     s = Script().open_for_a_while()
     s.see(unreadable(2), 0.35)

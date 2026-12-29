@@ -60,11 +60,11 @@ CREAM_RED_GREEN_THRESHOLD = 205
 CREAM_BLUE_THRESHOLD = 150
 # Some planets draw every callable arrow grey (measured: about R176 G173 B142, 64% opaque over
 # near-black ground), below both looks above. Brightness cannot tell them from arrows the game
-# dims after the player types a direction by hand (48 to 70% opaque). The game dims rows only
-# beside rows that stay bright, so a third look is used only when neither earlier look
-# recognised an arrow anywhere in the menu. A pixel is arrow-grey when red and green clear
-# the first threshold and blue is at least the share of the lower of them; entered (yellow)
-# arrows have blue near 0.
+# dims after the player types a direction by hand (48 to 70% opaque). The rows still matching
+# what was typed stay bright, with pure white arrows in every such menu saved, so a third look
+# is used only when no arrow is pure white and no row looks partly typed. A pixel is arrow-grey
+# when red and green clear the first threshold and blue is at least the share of the lower of
+# them; entered (yellow) arrows have blue near 0.
 GREY_RED_GREEN_THRESHOLD = 120
 GREY_BLUE_SHARE = 0.7
 
@@ -139,13 +139,18 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
         if slot not in codes:
             unreadable.add(slot)
 
-    if not found and not cream_found:
-        # No row is white or cream anywhere, so no dimmed row can be told from a callable one by
-        # its neighbours: the game may be drawing every callable arrow grey. Look a third time.
+    if not found:
+        # No arrow is pure white, so the game may be drawing callable arrows grey, or cream and
+        # grey side by side as the ground behind them varies. Look a third time.
         red_green = pixels[:, :, 1:3].min(axis=2)
         grey = _blobs((red_green >= GREY_RED_GREEN_THRESHOLD) & (pixels[:, :, 0] >= GREY_BLUE_SHARE * red_green), scale)
-        pitch = _slot_pitch(grey.arrow_tops(scale))
-        codes, _, _, _ = _read_codes(grey, scale, pitch)
+        grey_pitch = _slot_pitch(cream.arrow_tops(scale) + grey.arrow_tops(scale))
+        grey_codes, covered, grey_found, _ = _read_codes(grey, scale, grey_pitch)
+        cream_codes, cream_unreadable, cream_found, cream_shifted = _read_codes(cream, scale, grey_pitch)
+        if not _typed_by_hand(cream_found, grey_found, covered):
+            pitch, codes = grey_pitch, cream_codes
+            unreadable = cream_unreadable - cream_shifted
+            _add_grey_codes(codes, unreadable, grey_codes, grey_found)
 
     in_place = [slot for slot in range(1, MAX_SLOTS + 1) if _icon_in_place(region, slot, scale, pitch)]
     size = round(ICON_SIZE * scale)
@@ -161,6 +166,34 @@ def read_menu(region: np.ndarray, screen_height: int = REFERENCE_HEIGHT) -> Read
         menu_open=_menu_open(in_place),
         slot_pitch=pitch,
     )
+
+
+def _typed_by_hand(bright: dict[int, dict[int, str]], grey: dict[int, dict[int, str]], covered: set[int]) -> bool:
+    """Whether the player has typed part of a Code: some row's first arrows are dimmed and its
+    bright ones run to the end of the row. The game then dims the rows that no longer match, and
+    those must not be read. A glow behind a grey row looks alike, but it brightens arrows amid
+    the row, or hides some from the grey look (the row is in `covered`)."""
+    return any(
+        slot not in covered and arrows and min(arrows) > 0 and max(arrows) >= max(grey.get(slot, {}), default=0)
+        for slot, arrows in bright.items()
+    )
+
+
+def _add_grey_codes(
+    codes: dict[int, str], unreadable: set[int], grey_codes: dict[int, str], grey_found: dict[int, dict[int, str]]
+) -> None:
+    """Add the rows only the grey look reads to `codes`. A Code read so far that grey arrows
+    carry on is only the start of the real one: take the whole, or trust neither look."""
+    for slot, arrows in grey_found.items():
+        code = codes.get(slot, "")
+        if slot in unreadable or (code and max(arrows, default=0) < len(code)):
+            continue
+        whole = grey_codes.get(slot)
+        if whole is not None and whole.startswith(code):
+            codes[slot] = whole
+        elif code:
+            del codes[slot]
+            unreadable.add(slot)
 
 
 @dataclass(frozen=True)

@@ -301,3 +301,32 @@ def test_usual_rows_keep_the_usual_spacing(name):
 def test_a_menu_with_no_arrows_below_slot_1_keeps_the_usual_spacing():
     assert _read("reinforce_row_alone").slot_pitch == reader.SLOT_PITCH
     assert read_menu(np.zeros((1500, 800, 3), np.uint8)).slot_pitch == reader.SLOT_PITCH
+
+
+def test_a_glow_on_one_grey_row_does_not_hide_the_other_rows():
+    # Every arrow is grey, and a glow behind Slot 3 lifts three of its arrows to cream. Those three
+    # used to switch the grey look off for the whole menu: nothing was read and Slot 9 beeped.
+    reading = _read("grey_arrows_beside_a_glow")
+    assert reading.codes == {2: RESUPPLY, 4: "RDDUUDDUU", 5: "ULLRDD", 7: "RDURD", 9: AUTOCANNON_SENTRY}
+    assert reading.unreadable == {3}
+
+
+def test_grey_rows_are_read_beside_cream_ones():
+    # The ground is brighter behind the upper rows, so they show cream and the lower ones grey.
+    assert _read("grey_and_cream_rows").codes == {2: "UDRU", 3: RESUPPLY, 4: "RUUD", 7: "DUUDU", 8: "LDRURLU"}
+
+
+def test_cream_arrows_followed_by_grey_ones_give_no_shortened_code():
+    # Commando (Slot 5) is DLUDR: only its first two arrows show cream. Reading those gave DL.
+    assert _read("grey_and_cream_arrows_in_one_row").codes.get(5) == "DLUDR"
+
+
+def test_rows_dimmed_after_a_typed_direction_stay_refused_when_the_bright_ones_are_only_cream():
+    # The same menu over ground dark enough that no arrow reaches pure white.
+    region = cv2.imread(str(FIXTURES / "one_direction_entered.png"))
+    region[:, :, 0] = np.minimum(region[:, :, 0], reader.WHITE_THRESHOLD - 1)
+    top = round(reader.FIRST_ARROW_TOP + 3 * reader.SLOT_PITCH)
+    left = round(reader.FIRST_ARROW_LEFT)
+    typed = region[top : top + 32, left : left + 80]  # Slot 4's first two arrows, dimmed as rows are
+    typed[:] = (typed * 0.7).astype(np.uint8)
+    assert read_menu(region).codes == {}

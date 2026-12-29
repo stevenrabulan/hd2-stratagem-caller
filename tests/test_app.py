@@ -1,4 +1,5 @@
 import dataclasses
+import re
 import tempfile
 import threading
 import time
@@ -241,9 +242,20 @@ def test_a_call_the_game_did_not_take_saves_the_menu_region_and_logs_it(monkeypa
         assert typed == ["down", "down", "up", "right"]
         (saved,) = tmp_path.glob("*.png")
         assert np.array_equal(cv2.imread(str(saved)), after)
-        assert any("Call DDUR not taken" in line and saved.name in line for line in lines), lines
+        (line,) = [line for line in lines if "Call DDUR not taken" in line]
+        assert saved.name in line
+        # How each direction was really typed, to tell a press too short for the game from others.
+        assert re.search(r"keys held/gap ms: D \d+/\d+ D \d+/\d+ U \d+/\d+ R \d+/\d+$", line), line
     finally:
         app.stop()
+
+
+def test_a_direction_windows_refused_is_named_in_the_log(monkeypatch):
+    settings = dataclasses.replace(load(ROOT / "settings.toml", ROOT / "codebook.toml"), keystroke_ms=(0, 0))
+    app = App(settings, tone=lambda hz, ms: None)
+    monkeypatch.setattr(winkeys, "send", lambda key, down: key.name != "up")
+    typed = app._tap_code("DU")
+    assert re.fullmatch(r"D \d+/\d+ U \d+/\d+ \(refused by Windows\)", typed), typed
 
 
 def test_a_call_that_closes_the_menu_saves_nothing(monkeypatch, tmp_path):

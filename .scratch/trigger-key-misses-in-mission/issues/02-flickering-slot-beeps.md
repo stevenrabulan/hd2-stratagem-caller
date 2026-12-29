@@ -1,6 +1,6 @@
 # A Slot that flickers between readable and unreadable beeps instead of Calling
 
-Status: needs-triage
+Status: ready-for-human
 
 ## Problem
 
@@ -17,3 +17,5 @@ Once the menu is settled, accept a Code when the last two Readings that **showed
 Needs a decision: is two non-consecutive agreeing Readings safe enough? The two-in-a-row rule guards against Codes caught mid-animation. That guard matters only before the menu is settled, and issue 01 stops clutter from shortening Codes.
 
 ## Comments
+
+**2026-12-28:** built as proposed, see `.scratch/failed-calls-2026-12-28/issues/02-flickering-slot.md`.
